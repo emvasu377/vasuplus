@@ -534,6 +534,27 @@ pub fn find_game() -> (Option<String>, Option<String>) {
     (None, None)
 }
 
+/// "v0.1.2" / "0.1" -> [0, 1, 2] / [0, 1, 0]
+fn ver(s: &str) -> Vec<u64> {
+    let mut v: Vec<u64> = s.trim_start_matches('v').split('.').map(|p| p.parse().unwrap_or(0)).collect();
+    v.resize(3, 0);
+    v
+}
+
+#[test]
+fn ver_cmp() {
+    assert!(ver("v0.1.1") > ver("0.1.0"));
+    assert!(ver("v0.1") == ver("0.1.0"));
+    assert!(ver("v0.2") > ver("0.1.9"));
+}
+
+/// Последний релиз на GitHub, если он новее этой версии: (версия, ссылка). Ошибки сети молча пропускаются.
+pub fn newer_release() -> Option<(String, String)> {
+    let j: Value = serde_json::from_reader(http_get("https://api.github.com/repos/emvasu377/vasuplus/releases/latest", 10).ok()?.into_reader()).ok()?;
+    let tag = j.get("tag_name")?.as_str()?;
+    (ver(tag) > ver(env!("CARGO_PKG_VERSION"))).then(|| (tag.trim_start_matches('v').to_string(), j.get("html_url").and_then(Value::as_str).unwrap_or("https://github.com/emvasu377/vasuplus/releases/latest").to_string()))
+}
+
 fn http_get(url: &str, timeout: u64) -> R<ureq::Body> {
     let agent: ureq::Agent = ureq::Agent::config_builder().timeout_global(Some(std::time::Duration::from_secs(timeout))).build().into();
     agent.get(url).header("User-Agent", "Mozilla/5.0").call().map(|r| r.into_body()).map_err(|e| e.to_string())

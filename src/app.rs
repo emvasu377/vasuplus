@@ -71,6 +71,8 @@ pub struct Main {
     pub conf_ver: u64,
     pub ctx: egui::Context,
     asked: bool,
+    /// (версия, ссылка на релиз), если на GitHub вышла новее
+    update: Option<(String, String)>,
 }
 
 impl Main {
@@ -113,7 +115,15 @@ impl Main {
         }
         let tex = Tex { side_logo: blended(ctx, 176, SIDE, 1.0), banner_logo: blended(ctx, 128, BG, 0.5), wordmark: wordmark(ctx) };
         let mut m = Main { eng, sel, tab: 0, busy: false, status: String::new(), prog: 0.0, log: vec![], tx, rx, running, tex, bufs: HashMap::new(),
-            db: db::Db::default(), mods_ver: 0, conf: HashMap::new(), conf_ver: u64::MAX, ctx: ctx.clone(), asked: false };
+            db: db::Db::default(), mods_ver: 0, conf: HashMap::new(), conf_ver: u64::MAX, ctx: ctx.clone(), asked: false, update: None };
+        {
+            let (tx, ctx) = (m.tx.clone(), ctx.clone());
+            std::thread::spawn(move || {
+                if let Some(u) = engine::newer_release() {
+                    Main::post(&tx, &ctx, move |m| m.update = Some(u));
+                }
+            });
+        }
         if let Ok(t) = std::env::var("MYLOCK_TAB") {
             m.tab = TABS.iter().position(|x| x.0 == t).unwrap_or(0);
         }
@@ -432,6 +442,17 @@ impl Main {
                 ui.add_space(20.0);
             });
         });
+        // новая версия на GitHub: мелкая надпись в правом нижнем углу, клик открывает релиз
+        if let Some((ver, url)) = &self.update {
+            egui::Area::new(egui::Id::new("update")).anchor(egui::Align2::RIGHT_BOTTOM, Vec2::new(-22.0, -10.0)).show(root.ctx(), |ui| {
+                let r = egui::Frame::new().fill(CARD2).corner_radius(CornerRadius::same(255)).inner_margin(Margin::symmetric(12, 4)).show(ui, |ui| {
+                    ui.label(t(format!("Вышло обновление {ver} — обновите"), 12.0, ACCT));
+                }).response.interact(Sense::click()).on_hover_cursor(egui::CursorIcon::PointingHand);
+                if r.clicked() {
+                    crate::win::open(url);
+                }
+            });
+        }
     }
 
     fn header(&mut self, root: &mut Ui) {

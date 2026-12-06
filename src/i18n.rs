@@ -87,6 +87,8 @@ pub fn tr(s: &str) -> String {
 /// Куски строк, которые собираются через format!.
 const FRAG: &[(&str, &str)] = &[
     ("сменить папку", "change folder"),
+    ("Вышло обновление ", "Update available: "),
+    (" — обновите", " — click to update"),
     ("% среднее", "% avg"),
     ("% оценка", "% estimate"),
     ("играет: ", "playing: "),
