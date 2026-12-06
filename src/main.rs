@@ -157,7 +157,8 @@ fn main() -> eframe::Result {
     if embedded && (first || !engine::lib_current()) {
         setup = Some(Setup { path: home.replace('/', "\\"), link: true, err: String::new(), prog: None, done: Arc::new(Mutex::new(None)) });
     }
-    let icon = image::open(format!("{}/logo.png", engine::lib())).ok().map(|i| {
+    // значок вшит в exe: на первом запуске папки lib ещё нет
+    let icon = image::load_from_memory(include_bytes!("../lib/icon.png")).ok().map(|i| {
         let i = i.to_rgba8();
         egui::IconData { width: i.width(), height: i.height(), rgba: i.into_raw() }
     });
