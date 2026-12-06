@@ -101,8 +101,9 @@ fn tx() -> std::sync::mpsc::Sender<Cmd> {
                 if let Cmd::Play(kind, data) = c {
                     let p = std::env::temp_dir().join(format!("vasu_preview.{kind}"));
                     if std::fs::write(&p, &data).is_ok() {
-                        let t = if kind == "mp3" { "mpegvideo" } else { "waveaudio" };
-                        if win::mci(&format!("open \"{}\" type {t} alias emv", p.display())) == 0 {
+                        // mpegvideo (DirectShow) играет и wav, и только он умеет setaudio volume
+                        if win::mci(&format!("open \"{}\" type mpegvideo alias emv", p.display())) == 0 {
+                            win::mci("setaudio emv volume to 350");
                             win::mci("play emv");
                         }
                     }
