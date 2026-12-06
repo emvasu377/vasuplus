@@ -456,7 +456,7 @@ impl Main {
                         None => { ui.label(tb("VASU+", 28.0, ACCT)); }
                     }
                     // путь игры: клик меняет папку (или указывает, если её не нашли)
-                    let (txt, c) = match &self.eng.game { Some(g) => (format!("{g}   ·   сменить папку"), MUT), None => ("папка игры не найдена — нажмите, чтобы указать".into(), WARN) };
+                    let (txt, c) = match &self.eng.game { Some(g) => (format!("v{}   ·   {g}   ·   сменить папку", env!("CARGO_PKG_VERSION")), MUT), None => ("папка игры не найдена — нажмите, чтобы указать".into(), WARN) };
                     if ui.add(egui::Label::new(t(txt, 12.0, c)).sense(Sense::click())).on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
                         pick_game(self);
                     }

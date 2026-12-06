@@ -155,7 +155,7 @@ fn main() -> eframe::Result {
         let i = i.to_rgba8();
         egui::IconData { width: i.width(), height: i.height(), rgba: i.into_raw() }
     });
-    let mut vp = egui::ViewportBuilder::default().with_title("VASU+").with_active(true);
+    let mut vp = egui::ViewportBuilder::default().with_title(concat!("VASU+ ", env!("CARGO_PKG_VERSION"))).with_active(true);
     vp = if setup.is_some() { vp.with_inner_size([600.0, 470.0]).with_resizable(false) } else { vp.with_inner_size([1100.0, 780.0]).with_min_inner_size([980.0, 640.0]).with_decorations(false) };
     if let Some(i) = icon {
         vp = vp.with_icon(i);
