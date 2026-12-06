@@ -33,16 +33,18 @@ impl Main {
     /// Ряд кадров lib/prev_<prefix><k>.png, выбранный обведён; возвращает нажатый вариант.
     fn preview(&self, ui: &mut Ui, opts: &[(&str, &str)], cur: &str, prefix: &str) -> Option<String> {
         let mut out = None;
+        // кадры есть не у всех вариантов (или нет вовсе): без картинки плитку не рисуем, выбор остаётся на кнопках
+        let shots: Vec<_> = opts.iter().map(|(k, l)| (k, l, format!("{}/prev_{prefix}{k}.png", engine::lib()))).filter(|x| std::path::Path::new(&x.2).is_file()).collect();
+        if shots.is_empty() {
+            return None;
+        }
         ui.add_space(8.0);
         ui.horizontal_wrapped(|ui| {
-            for (k, label) in opts {
+            for (k, label, fp) in shots {
                 let on = *k == cur;
                 let r = egui::Frame::new().stroke(Stroke::new(2.0, if on { ACC } else { CARD })).corner_radius(CornerRadius::same(12)).inner_margin(2).show(ui, |ui| {
-                    ui.vertical_centered(|ui| {
-                        let fp = format!("{}/prev_{prefix}{k}.png", engine::lib());
-                        if std::path::Path::new(&fp).is_file() {
-                            ui.add(egui::Image::new(format!("file:///{fp}")).fit_to_exact_size(Vec2::new(216.0, 122.0)).corner_radius(12));
-                        }
+                    ui.allocate_ui_with_layout(Vec2::new(216.0, 0.0), Layout::top_down(Align::Center), |ui| {
+                        ui.add(egui::Image::new(format!("file:///{fp}")).fit_to_exact_size(Vec2::new(216.0, 122.0)).corner_radius(12));
                         ui.label(t(*label, 12.0, MUT));
                     });
                 }).response.interact(Sense::click()).on_hover_cursor(egui::CursorIcon::PointingHand);
@@ -238,7 +240,7 @@ pub fn tab_mine(m: &mut Main, ui: &mut Ui) {
         });
     let scopes = [("cross", "Перекрестие"), ("dot", "Точка"), ("std", "Как в игре")];
     m.card(ui, Card::new("Прицел ульты", "Перекрестие: тонкое перекрестие с разрывом в центре и красный круг 0.7 от прежнего размера. Красная точка: точка из Burden. \
-Как в игре: оригинальный прицел Виндикты. Зелёный круг готовности остаётся во всех вариантах. Ниже: как выглядит выбранный прицел в зуме.").indent(28.0), None, |m, ui, r| {
+Как в игре: оригинальный прицел Виндикты. Зелёный круг готовности остаётся во всех вариантах.").indent(28.0), None, |m, ui, r| {
         if r {
             m.seg_key(ui, "vin.scope", &scopes);
         } else if let Some(k) = m.preview(ui, &[("cross", "Перекрестие + круг"), ("dot", "Красная точка"), ("std", "Как в игре")], &m.s("vin.scope"), "scope_") {
@@ -247,7 +249,7 @@ pub fn tab_mine(m: &mut Main, ui: &mut Ui) {
     });
     m.card(ui, Card::new("Кратность прицела", "Пока вы целитесь, приложение сужает угол обзора до этого числа, и картинка приближается. Чем число МЕНЬШЕ, тем ближе цель: \
 1.15 очень близко, 1.35 мой вариант, 1.55 мягкое приближение. Как в игре: зум не меняется, остаётся ваш «Угол обзора». \
-Если ваш обычный угол уже меньше этого числа, зум не включается. Ниже три кадра для сравнения; нажмите на кадр, чтобы выбрать.").indent(28.0), None, |m, ui, r| {
+Если ваш обычный угол уже меньше этого числа, зум не включается.").indent(28.0), None, |m, ui, r| {
         if r {
             m.number(ui, "vin.zoom", 1.0, 3.0, 0.05, false, &|v| format!("{v:.2}"));
             return;
@@ -383,7 +385,7 @@ pub fn tab_log(m: &mut Main, ui: &mut Ui) {
         egui::ScrollArea::vertical().auto_shrink([false, false]).stick_to_bottom(true).show(ui, |ui| {
             ui.with_layout(Layout::top_down(Align::Min), |ui| {
                 for l in &m.log {
-                    ui.add(egui::Label::new(egui::RichText::new(l).monospace().size(13.0).color(TXT)).wrap());
+                    ui.add(egui::Label::new(egui::RichText::new(tr(l)).monospace().size(13.0).color(TXT)).wrap());
                 }
             });
         });

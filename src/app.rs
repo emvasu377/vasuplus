@@ -354,7 +354,7 @@ impl Main {
                 let _ = tx.send(Msg::Prog(m.into(), f as f32));
                 ctx.request_repaint();
             };
-            let ask = |q: &str| rfd::MessageDialog::new().set_title("VASU+").set_description(q).set_buttons(rfd::MessageButtons::YesNo).show() == rfd::MessageDialogResult::Yes;
+            let ask = |q: &str| rfd::MessageDialog::new().set_title("VASU+").set_description(tr(q)).set_buttons(rfd::MessageButtons::YesNo).show() == rfd::MessageDialogResult::Yes;
             let r = eng.apply(&mut sel, &log, &prog, &ask).map(|_| eng.state.clone());
             let _ = tx.send(Msg::Done(r));
             ctx.request_repaint();
@@ -457,9 +457,13 @@ impl Main {
                     }
                     // путь игры: клик меняет папку (или указывает, если её не нашли)
                     let (txt, c) = match &self.eng.game { Some(g) => (format!("v{}   ·   {g}   ·   сменить папку", env!("CARGO_PKG_VERSION")), MUT), None => ("папка игры не найдена — нажмите, чтобы указать".into(), WARN) };
-                    if ui.add(egui::Label::new(t(txt, 12.0, c)).sense(Sense::click())).on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
-                        pick_game(self);
-                    }
+                    ui.horizontal(|ui| {
+                        if ui.add(egui::Label::new(t(txt, 12.0, c)).sense(Sense::click())).on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
+                            pick_game(self);
+                        }
+                        ui.label(t("   ·  ", 12.0, MUT));
+                        lang_switch(ui);
+                    });
                 });
                 ui.with_layout(Layout::right_to_left(Align::Min), |ui| {
                     ui.spacing_mut().item_spacing.x = 0.0;
@@ -487,13 +491,13 @@ impl Main {
             });
             // как в Python-версии: «Применить» справа, надпись о готовности слева от неё (точные места, без переносов)
             let (label, fill, fg) = if self.busy { ("Идёт установка…", CARD2, MUT) } else { ("Применить", ACC, ONACC) };
-            let bw = ui.painter().layout_no_wrap(label.into(), bold(17.0), fg).size().x + 52.0;
+            let bw = ui.painter().layout_no_wrap(tr(label), bold(17.0), fg).size().x + 52.0;
             let br = egui::Rect::from_min_size(egui::pos2(rect.right() - 138.0 - 20.0 - bw, rect.top() + 27.0), Vec2::new(bw, 41.0));
             if ui.scope_builder(egui::UiBuilder::new().max_rect(br), |ui| big_btn(ui, label, fill, fg)).inner.clicked() {
                 self.apply();
             }
             let (p, c) = self.pending();
-            let g = ui.painter().layout_no_wrap(p, bold(19.0), c);
+            let g = ui.painter().layout_no_wrap(tr(&p), bold(19.0), c);
             let at = egui::pos2(br.left() - 26.0 - g.size().x, br.center().y - g.size().y / 2.0);
             ui.painter().galley(at, g, c);
             if self.busy && self.prog > 0.0 {
@@ -511,7 +515,7 @@ impl Main {
             if on || resp.hovered() {
                 ui.painter().rect_filled(r, CornerRadius::same(14), if on { CARD } else { hex(0x140e12) });
             }
-            ui.painter().text(r.left_center() + Vec2::new(18.0, 0.0), egui::Align2::LEFT_CENTER, format!("{ic}   {name}"), font(16.0), if on { ACCT } else { MUT });
+            ui.painter().text(r.left_center() + Vec2::new(18.0, 0.0), egui::Align2::LEFT_CENTER, format!("{ic}   {}", tr(name)), font(16.0), if on { ACCT } else { MUT });
             if resp.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
                 self.tab = i;
             }
@@ -522,7 +526,7 @@ impl Main {
         if resp.hovered() {
             ui.painter().rect_filled(r, CornerRadius::same(14), hex(0x2a1418));
         }
-        ui.painter().text(r.left_center() + Vec2::new(18.0, 0.0), egui::Align2::LEFT_CENTER, "↺   Сбросить", font(16.0), if resp.hovered() { BAD } else { MUT });
+        ui.painter().text(r.left_center() + Vec2::new(18.0, 0.0), egui::Align2::LEFT_CENTER, tr("↺   Сбросить"), font(16.0), if resp.hovered() { BAD } else { MUT });
         let resp = resp.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_ui(|ui| {
             ui.label(tb("⚠ Внимание", 14.0, WARN));
             ui.label(t("Все настройки вернутся к изначальным.\nВаши текущие значения пропадут.\nУстановленные моды останутся.", 13.0, TXT));
@@ -590,16 +594,28 @@ fn resize_edges(ctx: &egui::Context) {
 }
 
 pub fn msg_err(text: &str) {
-    rfd::MessageDialog::new().set_title("VASU+").set_level(rfd::MessageLevel::Error).set_description(text).show();
+    rfd::MessageDialog::new().set_title("VASU+").set_level(rfd::MessageLevel::Error).set_description(tr(text)).show();
 }
 pub fn msg_yes(text: &str) -> bool {
-    rfd::MessageDialog::new().set_title("VASU+").set_description(text).set_buttons(rfd::MessageButtons::YesNo).show() == rfd::MessageDialogResult::Yes
+    rfd::MessageDialog::new().set_title("VASU+").set_description(tr(text)).set_buttons(rfd::MessageButtons::YesNo).show() == rfd::MessageDialogResult::Yes
 }
 pub fn msg_warn(text: &str) -> bool {
-    rfd::MessageDialog::new().set_title("VASU+").set_level(rfd::MessageLevel::Warning).set_description(text).set_buttons(rfd::MessageButtons::YesNo).show() == rfd::MessageDialogResult::Yes
+    rfd::MessageDialog::new().set_title("VASU+").set_level(rfd::MessageLevel::Warning).set_description(tr(text)).set_buttons(rfd::MessageButtons::YesNo).show() == rfd::MessageDialogResult::Yes
 }
 pub fn msg_info(text: &str) {
-    rfd::MessageDialog::new().set_title("VASU+").set_description(text).show();
+    rfd::MessageDialog::new().set_title("VASU+").set_description(tr(text)).show();
+}
+
+/// «RU · EN»: выбранный язык розовый, клик по другому переключает и запоминает.
+pub fn lang_switch(ui: &mut Ui) {
+    ui.spacing_mut().item_spacing.x = 6.0;
+    for (code, en) in [("RU", false), ("EN", true)] {
+        let on = crate::i18n::en() == en;
+        let r = ui.add(egui::Label::new(tb(code, 12.0, if on { ACCT } else { MUT })).sense(Sense::click())).on_hover_cursor(egui::CursorIcon::PointingHand);
+        if r.clicked() && !on {
+            crate::i18n::set_en(en);
+        }
+    }
 }
 
 /// Ярлык VASU+ на рабочем столе; ошибки не мешают установке.
@@ -611,7 +627,7 @@ pub fn desktop_link() {
 
 /// Выбор папки Deadlock вручную; подходит и сама папка игры, и папка Steam-библиотеки.
 pub fn pick_game(m: &mut Main) {
-    let Some(d) = rfd::FileDialog::new().set_title("Папка Deadlock (внутри steamapps/common)").pick_folder() else { return };
+    let Some(d) = rfd::FileDialog::new().set_title(tr("Папка Deadlock (внутри steamapps/common)")).pick_folder() else { return };
     let d = [d.clone(), d.join("steamapps/common/Deadlock"), d.join("common/Deadlock"), d.join("Deadlock")].into_iter().find(|p| p.join("game/citadel/gameinfo.gi").is_file());
     let Some(d) = d else {
         msg_err("Это не папка Deadlock: внутри нет game/citadel/gameinfo.gi.");

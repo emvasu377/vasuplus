@@ -5,6 +5,7 @@ mod browse;
 mod catalog;
 mod db;
 mod engine;
+mod i18n;
 mod mods;
 mod tabs;
 mod ui;
@@ -78,7 +79,11 @@ impl Setup {
             });
             return;
         }
-        ui.label(tb("Куда установить VASU+?", 18.0, TXT));
+        ui.horizontal(|ui| {
+            ui.label(tb("Куда установить VASU+?", 18.0, TXT));
+            ui.add_space(ui.available_width() - 56.0);
+            app::lang_switch(ui);
+        });
         ui.label(t("Здесь будут лежать моды и настройки, нужно около 1 ГБ места.", 13.0, MUT));
         ui.add_space(10.0);
         egui::Frame::new().fill(CARD).corner_radius(egui::CornerRadius::same(8)).inner_margin(12).show(ui, |ui| {
@@ -94,7 +99,7 @@ impl Setup {
         ui.horizontal(|ui| {
             ui.add(egui::TextEdit::singleline(&mut self.path).desired_width(400.0).font(font(14.0)).margin(egui::Margin::symmetric(6, 6)));
             if btn(ui, "Обзор…").clicked() {
-                if let Some(d) = rfd::FileDialog::new().set_title("Папка установки VASU+").pick_folder() {
+                if let Some(d) = rfd::FileDialog::new().set_title(tr("Папка установки VASU+")).pick_folder() {
                     let d = d.to_string_lossy().into_owned();
                     self.path = if d.ends_with("VASU+") { d } else { format!("{d}\\VASU+") };
                 }
@@ -145,6 +150,7 @@ impl eframe::App for App {
 
 fn main() -> eframe::Result {
     engine::init_paths();
+    i18n::init();
     let (embedded, pointer, home) = engine::with(|p| (p.embedded, p.pointer.clone(), p.home.clone()));
     let first = !Path::new(&pointer).is_file();
     let mut setup = None;
