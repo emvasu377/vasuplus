@@ -430,7 +430,12 @@ impl Main {
                 crate::tabs::tab_log(self, ui);
                 return;
             }
-            egui::ScrollArea::vertical().id_salt(self.tab).auto_shrink([false, false]).show(ui, |ui| {
+            let mut sa = egui::ScrollArea::vertical().id_salt(self.tab).auto_shrink([false, false]);
+            // для снимков окна при разработке: MYLOCK_SCROLL=<пиксели>
+            if let Some(y) = std::env::var("MYLOCK_SCROLL").ok().and_then(|v| v.parse().ok()) {
+                sa = sa.vertical_scroll_offset(y);
+            }
+            sa.show(ui, |ui| {
                 ui.set_width(ui.available_width() - 10.0);
                 match self.tab {
                     0 => crate::tabs::tab_packs(self, ui),

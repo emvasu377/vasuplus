@@ -36,7 +36,20 @@ impl Main {
         // кадры есть не у всех вариантов (или нет вовсе): без картинки плитку не рисуем, выбор остаётся на кнопках
         let shots: Vec<_> = opts.iter().map(|(k, l)| (k, l, format!("{}/prev_{prefix}{k}.png", engine::lib()))).filter(|x| std::path::Path::new(&x.2).is_file()).collect();
         if shots.is_empty() {
-            return None;
+            // кадров нет: варианты списком друг под другом, компактные строки по ширине текста
+            ui.add_space(6.0);
+            for (k, label) in opts {
+                let on = *k == cur;
+                let r = egui::Frame::new().fill(if on { hex(0x3a1a2c) } else { CARD2 }).stroke(Stroke::new(1.0, if on { ACC } else { CARD2 }))
+                    .corner_radius(CornerRadius::same(8)).inner_margin(egui::Margin::symmetric(10, 4)).show(ui, |ui| {
+                        ui.label(t(format!("{}  {label}", if on { "●" } else { "○" }), 13.0, if on { ACCT } else { TXT }));
+                    }).response.interact(Sense::click()).on_hover_cursor(egui::CursorIcon::PointingHand);
+                if r.clicked() && !on {
+                    out = Some(k.to_string());
+                }
+                ui.add_space(2.0);
+            }
+            return out;
         }
         ui.add_space(8.0);
         ui.horizontal_wrapped(|ui| {
