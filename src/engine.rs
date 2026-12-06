@@ -35,10 +35,11 @@ pub fn exe() -> String {
     std::env::current_exe().map(|p| slash(&p)).unwrap_or_default()
 }
 
-/// Рядом с exe есть lib: работаем из папки; иначе моды вшиты в сам exe и распаковываются в выбранную папку.
+/// В хвосте exe есть zip с модами: распаковываем его в выбранную папку (даже если exe лежит в ней же,
+/// иначе обновлённый exe не обновит lib). Без zip (сборка разработчика) работаем из папки app/lib.
 pub fn init_paths() {
     let app = std::env::var("VASU_APP").unwrap_or_else(|_| std::env::current_exe().ok().and_then(|p| p.parent().map(slash)).unwrap_or_default());
-    let embedded = !Path::new(&format!("{app}/lib")).is_dir();
+    let embedded = std::env::current_exe().ok().and_then(|e| fs::File::open(e).ok()).is_some_and(|f| zip::ZipArchive::new(f).is_ok());
     let la = std::env::var("LOCALAPPDATA").unwrap_or_else(|_| std::env::var("USERPROFILE").unwrap_or_default()).replace('\\', "/");
     let pointer = format!("{la}/VASU+/install.txt");
     let home = fs::read_to_string(&pointer).ok().map(|s| s.trim().replace('\\', "/")).filter(|s| !s.is_empty()).unwrap_or(format!("{la}/VASU+"));
