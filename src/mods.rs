@@ -1,0 +1,323 @@
+//! Импорт чужих модов: тип (скин / звук / HUD / карта), герой, части с галочками, конфликты и автоисправление.
+use crate::{catalog, vpk};
+use serde_json::{json, Map, Value};
+use std::collections::{BTreeSet, HashMap};
+use std::fs;
+use std::path::Path;
+use std::sync::Mutex;
+
+pub const PARTS: &[(&str, &str)] = &[("skin", "Скин и модель"), ("sound", "Звук"), ("ui", "Интерфейс (HUD)"), ("map", "Карта"), ("other", "Прочее")];
+const PREFIX: &[(&str, &[&str])] = &[
+    ("skin", &["models/", "materials/", "textures/", "particles/", "characters/", "animgraph/"]),
+    ("sound", &["sounds/", "soundevents/", "soundstacks/"]),
+    ("ui", &["panorama/", "resource/"]),
+    ("map", &["maps/"]),
+];
+/// имя в файлах -> русское имя героя
+const EXTRA: &[(&str, &str)] = &[
+    ("hornet", "Виндикта"), ("priest", "Венатор"), ("artist", "Виолет"), ("haze", "Хейз"), ("kelvin", "Келвин"), ("viscous", "Вискос"),
+    ("vampirebat", "Мина"), ("ghost", "Леди Гейст"), ("tengu", "Ямато"), ("synth", "Пэйдж"), ("inferno", "Инфернус"), ("bookworm", "Парадокс"),
+    ("gigawatt", "Седой"), ("werewolf", "Волк"), ("operative", "Шив"), ("forge", "Макгиннис"), ("atlas", "Аполлон"), ("drifter", "Дрифтер"), ("doorman", "Швейцар"),
+];
+pub const FIRST_SLOT: i64 = 30;
+
+fn hero_name(k: &str) -> Option<&'static str> {
+    EXTRA.iter().chain(catalog::HEROES.iter()).find(|h| h.0 == k).map(|h| h.1)
+}
+
+pub fn part_of(path: &str) -> &'static str {
+    let p = path.to_lowercase();
+    PREFIX.iter().find(|(_, pre)| pre.iter().any(|x| p.starts_with(x))).map(|x| x.0).unwrap_or("other")
+}
+
+/// -> (счётчики частей, герой)
+pub fn analyze(paths: &[String]) -> (Map<String, Value>, Option<String>) {
+    let mut cnt: Map<String, Value> = Map::new();
+    let mut heroes: Vec<(String, i64)> = Vec::new();
+    for p in paths {
+        let k = part_of(p);
+        let n = cnt.get(k).and_then(Value::as_i64).unwrap_or(0) + 1;
+        cnt.insert(k.into(), n.into());
+        if k == "skin" || k == "sound" {
+            let low = p.to_lowercase();
+            let toks: BTreeSet<&str> = low.split(['/', '_', '.', '-']).collect();
+            for t in toks {
+                if hero_name(t).is_some() {
+                    match heroes.iter_mut().find(|h| h.0 == t) {
+                        Some(h) => h.1 += 1,
+                        None => heroes.push((t.to_string(), 1)),
+                    }
+                }
+            }
+        }
+    }
+    // как max() в Python: при равенстве побеждает первый встреченный
+    let mut top: Option<(String, i64)> = None;
+    for h in heroes {
+        if top.as_ref().is_none_or(|t| h.1 > t.1) {
+            top = Some(h);
+        }
+    }
+    (cnt, top.map(|t| t.0))
+}
+
+pub fn kind_label(cnt: &Map<String, Value>, hero: Option<&str>) -> String {
+    let name = [("skin", "скин"), ("sound", "звук"), ("ui", "HUD"), ("map", "карта")];
+    let on: Vec<&str> = name.iter().filter(|(k, _)| cnt.get(*k).and_then(Value::as_i64).unwrap_or(0) > 0).map(|x| x.1).collect();
+    if on.is_empty() {
+        return "прочее".into();
+    }
+    let s = on.join(" + ");
+    let mut c = s.chars();
+    let mut out: String = c.next().map(|f| f.to_uppercase().collect::<String>() + c.as_str()).unwrap_or_default();
+    if let Some(h) = hero.and_then(hero_name) {
+        out += &format!(" · {h}");
+    }
+    out
+}
+
+pub fn s<'a>(e: &'a Value, k: &str) -> &'a str {
+    e.get(k).and_then(Value::as_str).unwrap_or("")
+}
+pub fn slot(e: &Value) -> i64 {
+    e.get("slot").and_then(Value::as_i64).unwrap_or(0)
+}
+pub fn enabled(e: &Value) -> bool {
+    e.get("enabled").and_then(Value::as_bool).unwrap_or(false)
+}
+fn part_on(e: &Value, part: &str) -> bool {
+    e.get("parts").and_then(|p| p.get(part)).and_then(Value::as_bool).unwrap_or(true)
+}
+
+/// Свои моды: файлы в DATA/mods, записи в state["custom"].
+pub struct Store {
+    pub dir: String,
+    cache: Mutex<HashMap<String, std::sync::Arc<Vec<String>>>>,
+}
+
+impl Store {
+    pub fn new(data: &str) -> Store {
+        let dir = format!("{data}/mods");
+        let _ = fs::create_dir_all(&dir);
+        Store { dir, cache: Mutex::new(HashMap::new()) }
+    }
+
+    pub fn path(&self, e: &Value) -> String {
+        format!("{}/{}", self.dir, s(e, "file"))
+    }
+
+    pub fn paths(&self, e: &Value) -> std::sync::Arc<Vec<String>> {
+        let id = s(e, "id").to_string();
+        if let Some(p) = self.cache.lock().unwrap().get(&id) {
+            return p.clone();
+        }
+        let v: Vec<String> = fs::read_to_string(self.path(e) + ".idx").ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default();
+        let a = std::sync::Arc::new(v);
+        self.cache.lock().unwrap().insert(id, a.clone());
+        a
+    }
+
+    pub fn next_slot(items: &[Value], addons: &str, owned: &Map<String, Value>) -> i64 {
+        let used: BTreeSet<i64> = items.iter().map(slot).collect();
+        let mut sl = FIRST_SLOT;
+        while used.contains(&sl) || (Path::new(&format!("{addons}/pak{sl:02}_dir.vpk")).is_file() && !owned.contains_key(&sl.to_string())) {
+            sl += 1;
+        }
+        sl
+    }
+
+    pub fn add_vpk(&self, items: &mut Vec<Value>, src: &str, name: &str, addons: &str, owned: &Map<String, Value>, enabled: bool, note: &str) -> Result<Value, String> {
+        let paths = vpk::names(src)?;
+        if paths.is_empty() {
+            return Err("в моде нет файлов".into());
+        }
+        let uid: String = format!("{:08x}", rand::random::<u32>());
+        fs::copy(src, format!("{}/{uid}.vpk", self.dir)).map_err(|e| e.to_string())?;
+        fs::write(format!("{}/{uid}.vpk.idx", self.dir), serde_json::to_string(&paths).unwrap()).map_err(|e| e.to_string())?;
+        let (cnt, hero) = analyze(&paths);
+        let parts: Map<String, Value> = cnt.keys().map(|k| (k.clone(), Value::Bool(true))).collect();
+        let e = json!({"id": uid, "name": name, "file": format!("{uid}.vpk"), "slot": Self::next_slot(items, addons, owned), "enabled": enabled,
+                       "counts": cnt, "hero": hero, "kind": kind_label(&cnt, hero.as_deref()), "parts": parts, "note": note});
+        items.push(e.clone());
+        Ok(e)
+    }
+
+    /// vpk или zip с vpk внутри -> новые записи.
+    pub fn add_file(&self, items: &mut Vec<Value>, src: &str, addons: &str, owned: &Map<String, Value>) -> Result<Vec<Value>, String> {
+        let stem = Path::new(src).file_stem().and_then(|x| x.to_str()).unwrap_or("мод");
+        let strip = |n: &str| n.strip_suffix("_dir").unwrap_or(n).to_string();
+        let f = fs::File::open(src).map_err(|e| e.to_string())?;
+        let Ok(mut z) = zip::ZipArchive::new(f) else {
+            return Ok(vec![self.add_vpk(items, src, &strip(stem), addons, owned, false, "")?]);
+        };
+        let vpks: Vec<String> = z.file_names().filter_map(|n| n.ok().map(|n| n.to_string())).filter(|n| n.to_lowercase().ends_with(".vpk")).collect();
+        let tmp = format!("{}/_tmp", self.dir);
+        let _ = fs::remove_dir_all(&tmp);
+        fs::create_dir_all(&tmp).map_err(|e| e.to_string())?;
+        let mut out = Vec::new();
+        let res = (|| -> Result<(), String> {
+            for (i, n) in vpks.iter().enumerate() {
+                let mut zf = z.by_name(n).map_err(|e| e.to_string())?;
+                if zf.is_dir() {
+                    continue;
+                }
+                let p = format!("{tmp}/{i}.vpk");
+                let mut w = fs::File::create(&p).map_err(|e| e.to_string())?;
+                std::io::copy(&mut zf, &mut w).map_err(|e| e.to_string())?;
+                drop(w);
+                let base = Path::new(n).file_stem().and_then(|x| x.to_str()).unwrap_or("мод");
+                let name = if vpks.len() == 1 { stem.to_string() } else { strip(base) };
+                out.push(self.add_vpk(items, &p, &name, addons, owned, false, "")?);
+            }
+            Ok(())
+        })();
+        let _ = fs::remove_dir_all(&tmp);
+        res?;
+        if out.is_empty() {
+            return Err("в архиве нет .vpk".into());
+        }
+        Ok(out)
+    }
+
+    pub fn remove(&self, items: &mut Vec<Value>, id: &str) {
+        if let Some(i) = items.iter().position(|e| s(e, "id") == id) {
+            let e = items.remove(i);
+            let _ = fs::remove_file(self.path(&e));
+            let _ = fs::remove_file(self.path(&e) + ".idx");
+            self.cache.lock().unwrap().remove(id);
+        }
+    }
+
+    /// Пути, которые мод хотел бы положить: только включённые части.
+    pub fn kept(&self, e: &Value) -> BTreeSet<String> {
+        self.paths(e).iter().filter(|p| part_on(e, part_of(p))).cloned().collect()
+    }
+
+    pub fn order(items: &[Value]) -> Vec<&Value> {
+        let mut v: Vec<&Value> = items.iter().filter(|e| enabled(e)).collect();
+        v.sort_by_key(|e| slot(e));
+        v
+    }
+
+    /// Пути, которые автофикс уберёт: их уже забрал мод с меньшим номером pak.
+    pub fn dropped(&self, items: &[Value], e: &Value, autofix: bool) -> BTreeSet<String> {
+        if !autofix {
+            return BTreeSet::new();
+        }
+        let mine = self.kept(e);
+        let mut taken = BTreeSet::new();
+        for o in Self::order(items) {
+            if slot(o) < slot(e) {
+                let k = self.kept(o);
+                taken.extend(mine.intersection(&k).cloned());
+            }
+        }
+        taken
+    }
+
+    /// {с чем: (сколько общих файлов, другой сильнее)}: свои моды и любые pakNN в addons.
+    pub fn conflicts(&self, items: &[Value], e: &Value, addons: &str) -> Vec<(String, usize, bool)> {
+        let mine = self.kept(e);
+        let mut out = Vec::new();
+        for o in items {
+            if s(o, "id") != s(e, "id") && enabled(o) {
+                let n = mine.intersection(&self.kept(o)).count();
+                if n > 0 {
+                    out.push((s(o, "name").to_string(), n, slot(o) < slot(e)));
+                }
+            }
+        }
+        let own: BTreeSet<i64> = items.iter().map(slot).collect();
+        let re = regex::Regex::new(r"^pak(\d+)_dir\.vpk$").unwrap();
+        let Ok(rd) = fs::read_dir(addons) else { return out };
+        let mut files: Vec<String> = rd.flatten().filter_map(|d| d.file_name().into_string().ok()).filter(|f| f.ends_with(".vpk")).collect();
+        files.sort();
+        for f in files {
+            let full = format!("{addons}/{f}");
+            if let Some(c) = re.captures(&f) {
+                let num: i64 = c[1].parse().unwrap_or(0);
+                if num >= 5 && !own.contains(&num) {
+                    let Ok(names) = vpk::names(&full) else { continue };
+                    let n = names.iter().filter(|p| mine.contains(*p)).count();
+                    if n > 0 {
+                        out.push((format!("pak{}", &c[1]), n, num < slot(e)));
+                    }
+                }
+            } else if f.ends_with("_dir.vpk") {
+                let Ok(names) = vpk::names(&full) else { continue };
+                let n = names.iter().filter(|p| mine.contains(*p)).count();
+                if n > 0 {
+                    out.push((f[..f.len() - 8].to_string(), n, false));
+                }
+            }
+        }
+        out
+    }
+
+    pub fn effective(&self, items: &[Value], e: &Value, autofix: bool) -> bool {
+        let d = self.dropped(items, e, autofix);
+        self.kept(e).iter().any(|p| !d.contains(p))
+    }
+
+    pub fn build(&self, items: &[Value], e: &Value, dst: &str, autofix: bool) -> Result<(), String> {
+        let files = vpk::read(&self.path(e))?;
+        let drop = self.dropped(items, e, autofix);
+        let keep: vpk::Files = files.into_iter().filter(|(p, _)| part_on(e, part_of(p)) && !drop.contains(p)).collect();
+        if keep.is_empty() {
+            return Err(format!("в «{}» после фильтра не осталось файлов", s(e, "name")));
+        }
+        vpk::write(dst, &keep)
+    }
+
+    pub fn key(&self, items: &[Value], e: &Value, autofix: bool) -> String {
+        let d: Vec<String> = self.dropped(items, e, autofix).into_iter().collect();
+        let mut parts: Vec<(&String, bool)> = e.get("parts").and_then(Value::as_object).map(|m| m.iter().map(|(k, v)| (k, v.as_bool().unwrap_or(true))).collect()).unwrap_or_default();
+        parts.sort();
+        let on: Vec<&str> = parts.iter().filter(|x| x.1).map(|x| x.0.as_str()).collect();
+        format!("cus|{}|{}|{}", s(e, "id"), on.join(","), crc32fast::hash(d.join("\n").as_bytes()))
+    }
+
+    pub fn signature(items: &[Value]) -> Value {
+        Value::Array(items.iter().map(|e| {
+            let mut parts: Vec<(String, Value)> = e.get("parts").and_then(Value::as_object).map(|m| m.iter().map(|(k, v)| (k.clone(), v.clone())).collect()).unwrap_or_default();
+            parts.sort_by(|a, b| a.0.cmp(&b.0));
+            json!([e.get("id"), e.get("slot"), e.get("enabled"), parts.into_iter().map(|(k, v)| json!([k, v])).collect::<Vec<_>>()])
+        }).collect())
+    }
+}
+
+#[cfg(test)]
+mod t {
+    use super::*;
+    #[test]
+    fn store() {
+        let (cnt, h) = analyze(&["models/heroes_wip/hornet/a.vmdl_c".into(), "sounds/vo/hornet/x.vsnd_c".into(), "panorama/layout/a.vxml_c".into()]);
+        assert_eq!((cnt.len(), h.as_deref()), (3, Some("hornet")));
+        let mut c = Map::new();
+        c.insert("sound".into(), 3.into());
+        assert_eq!(kind_label(&c, Some("haze")), "Звук · Хейз");
+        let d = std::env::temp_dir().join(format!("vasu_mods_{}", rand::random::<u32>()));
+        let d = d.to_str().unwrap().replace('\\', "/");
+        fs::create_dir_all(&d).unwrap();
+        for (n, files) in [("a", vec![("sounds/x.vsnd_c", b"1"), ("models/m.vmdl_c", b"2")]), ("b", vec![("sounds/x.vsnd_c", b"3"), ("panorama/p.vxml_c", b"4")])] {
+            let f: vpk::Files = files.into_iter().map(|(k, v)| (k.to_string(), v.to_vec())).collect();
+            vpk::write(&format!("{d}/{n}.vpk"), &f).unwrap();
+        }
+        let st = Store::new(&d);
+        let mut items = Vec::new();
+        let owned = Map::new();
+        st.add_file(&mut items, &format!("{d}/a.vpk"), &d, &owned).unwrap();
+        st.add_file(&mut items, &format!("{d}/b.vpk"), &d, &owned).unwrap();
+        for e in items.iter_mut() {
+            e["enabled"] = true.into();
+        }
+        assert_eq!((slot(&items[0]), slot(&items[1])), (30, 31));
+        let (a, b) = (items[0].clone(), items[1].clone());
+        assert_eq!(st.dropped(&items, &b, true).into_iter().collect::<Vec<_>>(), vec!["sounds/x.vsnd_c"]);
+        assert!(st.dropped(&items, &a, true).is_empty());
+        assert_eq!(st.conflicts(&items, &b, &d)[0].1, 1);
+        st.build(&items, &b, &format!("{d}/o.vpk"), true).unwrap();
+        assert_eq!(vpk::read(&format!("{d}/o.vpk")).unwrap().keys().cloned().collect::<Vec<_>>(), vec!["panorama/p.vxml_c"]);
+        let _ = fs::remove_dir_all(&d);
+    }
+}
