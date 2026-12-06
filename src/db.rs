@@ -518,7 +518,7 @@ fn mod_card(m: &mut Main, ui: &mut Ui, e: &Value) {
 }
 
 fn import_pick(m: &mut Main) {
-    let Some(files) = rfd::FileDialog::new().set_title("Мод Deadlock").add_filter("Моды", &["vpk", "zip"]).add_filter("Все файлы", &["*"]).pick_files() else { return };
+    let Some(files) = rfd::FileDialog::new().set_title(tr("Мод Deadlock")).add_filter(tr("Моды"), &["vpk", "zip"]).add_filter(tr("Все файлы"), &["*"]).pick_files() else { return };
     let (addons, owned, store) = (m.eng.addons.clone(), m.eng.owned(), m.eng.store());
     for f in files {
         let p = f.to_string_lossy().into_owned();

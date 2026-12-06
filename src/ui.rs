@@ -25,11 +25,12 @@ pub fn font(size: f32) -> FontId {
 pub fn bold(size: f32) -> FontId {
     FontId::new(size, FontFamily::Name("bold".into()))
 }
+pub use crate::i18n::tr;
 pub fn t(s: impl Into<String>, size: f32, c: Color32) -> RichText {
-    RichText::new(s).font(font(size)).color(c)
+    RichText::new(tr(&s.into())).font(font(size)).color(c)
 }
 pub fn tb(s: impl Into<String>, size: f32, c: Color32) -> RichText {
-    RichText::new(s).font(bold(size)).color(c)
+    RichText::new(tr(&s.into())).font(bold(size)).color(c)
 }
 
 /// Шрифты Windows: Segoe UI (обычный и жирный) и Segoe UI Symbol для значков.
