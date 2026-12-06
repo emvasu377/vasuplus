@@ -1,0 +1,1171 @@
+//! Логика без окна: ставит паки CompLock и свои моды в addons Deadlock, правит gameinfo.gi и video.txt.
+use crate::{catalog, mods, vpk, vres, win};
+use regex::Regex;
+use serde_json::{json, Map, Value};
+use std::collections::BTreeMap;
+use std::fs;
+use std::io::Read;
+use std::path::Path;
+use std::sync::RwLock;
+
+pub type Sel = Map<String, Value>;
+type R<T> = Result<T, String>;
+
+pub const SITE: &str = "https://deadlockconfig.com";
+const TEMP: &str = ".mylock-part";
+const MARK: &str = "// CompLock Pack Builder";
+
+// ---- где лежат файлы ----
+pub struct Paths {
+    pub app: String,
+    pub embedded: bool,
+    pub home: String,
+    pub lib: String,
+    pub data: String,
+    pub pointer: String,
+}
+
+pub static P: RwLock<Option<Paths>> = RwLock::new(None);
+
+fn slash(p: &Path) -> String {
+    p.to_string_lossy().replace('\\', "/")
+}
+
+pub fn exe() -> String {
+    std::env::current_exe().map(|p| slash(&p)).unwrap_or_default()
+}
+
+/// Рядом с exe есть lib: работаем из папки; иначе моды вшиты в сам exe и распаковываются в выбранную папку.
+pub fn init_paths() {
+    let app = std::env::var("VASU_APP").unwrap_or_else(|_| std::env::current_exe().ok().and_then(|p| p.parent().map(slash)).unwrap_or_default());
+    let embedded = !Path::new(&format!("{app}/lib")).is_dir();
+    let la = std::env::var("LOCALAPPDATA").unwrap_or_else(|_| std::env::var("USERPROFILE").unwrap_or_default()).replace('\\', "/");
+    let pointer = format!("{la}/VASU+/install.txt");
+    let home = fs::read_to_string(&pointer).ok().map(|s| s.trim().replace('\\', "/")).filter(|s| !s.is_empty()).unwrap_or(format!("{la}/VASU+"));
+    let base = if embedded { home.clone() } else { app.clone() };
+    let data = std::env::var("MYLOCK_DATA").unwrap_or(format!("{base}/data"));
+    *P.write().unwrap() = Some(Paths { lib: format!("{base}/lib"), data, app, embedded, home, pointer });
+}
+
+pub fn lib() -> String {
+    P.read().unwrap().as_ref().unwrap().lib.clone()
+}
+pub fn data() -> String {
+    P.read().unwrap().as_ref().unwrap().data.clone()
+}
+pub fn with<T>(f: impl FnOnce(&Paths) -> T) -> T {
+    f(P.read().unwrap().as_ref().unwrap())
+}
+
+/// Запоминает выбранную папку установки.
+pub fn set_home(path: &str) -> R<()> {
+    let mut g = P.write().unwrap();
+    let p = g.as_mut().unwrap();
+    p.home = path.replace('\\', "/");
+    p.lib = format!("{}/lib", p.home);
+    p.data = std::env::var("MYLOCK_DATA").unwrap_or(format!("{}/data", p.home));
+    if let Some(d) = Path::new(&p.pointer).parent() {
+        fs::create_dir_all(d).map_err(|e| e.to_string())?;
+    }
+    fs::write(&p.pointer, &p.home).map_err(|e| e.to_string())
+}
+
+fn exe_sig() -> String {
+    let m = fs::metadata(exe()).ok();
+    let size = m.as_ref().map(|m| m.len()).unwrap_or(0);
+    let mt = m.and_then(|m| m.modified().ok()).and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map(|d| d.as_secs()).unwrap_or(0);
+    format!("{size}:{mt}")
+}
+
+/// Уже лежат ли в LIB моды от этого самого exe.
+pub fn lib_current() -> bool {
+    fs::read_to_string(format!("{}/.sig", lib())).map(|s| s == exe_sig()).unwrap_or(false)
+}
+
+/// Распаковывает вшитый в exe zip (в хвосте файла) в LIB.
+pub fn ensure_lib(progress: &dyn Fn(u64, u64)) -> R<bool> {
+    if !with(|p| p.embedded) || lib_current() {
+        return Ok(false);
+    }
+    let lib = lib();
+    let tmp = format!("{lib}.new");
+    let _ = fs::remove_dir_all(&tmp);
+    let f = fs::File::open(exe()).map_err(|e| e.to_string())?;
+    let mut z = zip::ZipArchive::new(f).map_err(|e| format!("в exe нет вшитых модов: {e}"))?;
+    let total: u64 = (0..z.len()).filter_map(|i| z.by_index_raw(i).ok().map(|f| f.size())).sum::<u64>().max(1);
+    let mut done = 0u64;
+    let mut buf = vec![0u8; 1 << 20];
+    for i in 0..z.len() {
+        let mut zf = z.by_index(i).map_err(|e| e.to_string())?;
+        if zf.is_dir() {
+            continue;
+        }
+        let name = zf.name().map(|c| c.replace('\\', "/")).unwrap_or_default();
+        let rel = name.split_once('/').map(|x| x.1).unwrap_or(&name).to_string();
+        if rel.contains("..") {
+            continue;
+        }
+        let dst = format!("{tmp}/{rel}");
+        if let Some(d) = Path::new(&dst).parent() {
+            fs::create_dir_all(d).map_err(|e| e.to_string())?;
+        }
+        let mut out = fs::File::create(&dst).map_err(|e| e.to_string())?;
+        loop {
+            let n = zf.read(&mut buf).map_err(|e| e.to_string())?;
+            if n == 0 {
+                break;
+            }
+            std::io::Write::write_all(&mut out, &buf[..n]).map_err(|e| e.to_string())?;
+            done += n as u64;
+            progress(done, total);
+        }
+    }
+    fs::write(format!("{tmp}/.sig"), exe_sig()).map_err(|e| e.to_string())?;
+    let _ = fs::remove_dir_all(&lib);
+    fs::rename(&tmp, &lib).map_err(|e| e.to_string())?;
+    Ok(true)
+}
+
+// ---- данные ----
+/// сколько секунд от начала матча -> (звук, подпись)
+pub const VOICE: &[(i64, &str, &str)] = &[
+    (120, "tt_0200_small_camps", "2:00 малые лагеря"),
+    (180, "tt_0300_boxes_and_statues", "3:00 ящики и тайники"),
+    (300, "tt_0500_bridge_melee_medium", "5:00 бафф моста, ближние крипы"),
+    (480, "tt_0800_large_camps_and_sinners", "8:00 грешники, большие лагеря"),
+];
+pub const SLOT_VIN: i64 = 11;
+pub const SLOT_HPBAR: i64 = 14;
+pub const SLOT_VOICE: i64 = 15;
+/// чужие герои-моды: ключ выбора -> (слот, файл в lib, подпись)
+pub const HERO_MODS: &[(&str, i64, &str, &str)] = &[
+    ("mod.haze", 16, "haze_model.vpk", "скин Хейзы"), ("mod.haze.voice", 17, "haze_voice.vpk", "голос Хейзы"),
+    ("mod.venator", 18, "venator.vpk", "скин Венатора"), ("mod.violet", 19, "violet.vpk", "мод Виолет"),
+];
+
+const GLOW_CV: &[(&str, &str)] = &[
+    ("citadel_player_outline_fade_range_max", "2000"), ("r_citadel_selection_outline2_offset", "0.5"), ("r_citadel_selection_outline2_width", "4"),
+    ("r_citadel_selection_outline2_alpha", "255"), ("citadel_damage_offscreen_indicator_disabled", "false"), ("citadel_trooper_glow_disabled", "1"),
+    ("citadel_boss_glow_disabled", "1"), ("citadel_player_glow_disabled", "0"),
+];
+/// встроенные моды: ключ, файл в lib, название, описание, префикс кадров, группа, нужен ли GLOW_CV
+const SEEDS: &[(&str, &str, &str, &str, &str, &str, bool)] = &[
+    ("orange_track", "orange_track.vpk", "Orange Track", "Ранг и статистика каждого игрока на экране Tab, профиль по клику. Автор 0rangess_. По умолчанию мод отправляет результаты \
+ваших матчей (ID аккаунтов и ники) в свою базу: отключается в его настройках (Tab, правый клик по портрету, Settings, Share my matches).", "ot", "", false),
+    ("hp_colors", "hp_colors.vpk", "Health Color (поддержка дальтонизма)", "Цвета полосок здоровья и цветовые режимы для дальтоников; настройки и пресеты в меню Esc, сохраняются на ПК. \
+HP Colors v3.7.2, автор оригинала на GameBanana. Пересекается с HUD++ (меню Esc и верхняя панель): включайте автофикс.", "hp", "", false),
+    ("glow_normal", "glow_normal.vpk", "Better Glow: стандартные цвета", "Яркая цветная обводка врагов, лагерей и своей команды. Включайте один из трёх вариантов: \
+при включении в gameinfo.gi добавляются параметры обводки.", "glow", "glow", true),
+    ("glow_yellow", "glow_yellow.vpk", "Better Glow: жёлтый", "Тот же мод с жёлто-оранжевой обводкой.", "glow", "glow", true),
+    ("glow_purple", "glow_purple.vpk", "Better Glow: фиолетовый", "Тот же мод с фиолетовой обводкой.", "glow", "glow", true),
+    ("makiatto", "makiatto.vpk", "Makiatto over Vindicta", "Скин Виндикты: Makiatto (Girls' Frontline 2), автор trashbaby334. Модель, портреты и иконки. \
+Не включайте вместе с модами Виндикты из вкладки «Виндикта»: оба меняют одну модель.", "mk", "", false),
+    ("izanagi", "izanagi_burden.vpk", "Vindicta's Burden: винтовка Izanagi's Burden", "Винтовка Izanagi's Burden для Виндикты и её звуки выстрела ульты, прицеливания и перезарядки. \
+Автор Anastatic. Подойдёт к скину Makiatto; одновременно с модами из вкладки «Виндикта» не включайте.", "iz", "", false),
+    ("mixer", "mixer_sfx.vpk", "Update Mixer SFX Deadlock", "Обновлённый микшер звука: громкость и баланс эффектов, шагов, урона и реплик. Автор Mafrazx. \
+Русский перевод меню микшера пока не сделан.", "mx", "", false),
+];
+
+/// настройки графики: ключ video.txt, подпись, варианты, вес для условной нагрузки
+pub const GFX: &[(&str, &str, &[(&str, &str)], f64)] = &[
+    ("r_citadel_shadow_quality", "Тени", &[("0", "Минимум"), ("1", "Низкие"), ("2", "Средние"), ("3", "Высокие")], 8.0),
+    ("r_citadel_ssao_quality", "Затенение углов (SSAO)", &[("0", "Выкл"), ("1", "Низкое"), ("2", "Среднее"), ("3", "Высокое")], 6.0),
+    ("r_citadel_fog_quality", "Туман и объёмный свет", &[("0", "Выкл"), ("1", "Средний"), ("2", "Высокий")], 4.0),
+    ("shaderquality", "Качество шейдеров", &[("0", "Низкое"), ("1", "Высокое")], 6.0),
+    ("r_texture_stream_mip_bias", "Детализация текстур", &[("2", "Низкая"), ("1", "Средняя"), ("0", "Высокая")], 3.0),
+    ("r_citadel_antialiasing", "Сглаживание", &[("0", "Выкл"), ("1", "Уровень 1"), ("2", "Уровень 2"), ("3", "Уровень 3")], 5.0),
+    ("r_effects_bloom", "Свечение (bloom)", &[("false", "Выкл"), ("true", "Вкл")], 3.0),
+    ("r_post_bloom", "Свечение после обработки", &[("false", "Выкл"), ("true", "Вкл")], 3.0),
+    ("r_depth_of_field", "Размытие фона", &[("false", "Выкл"), ("true", "Вкл")], 4.0),
+    ("r_arealights", "Площадные источники света", &[("false", "Выкл"), ("true", "Вкл")], 5.0),
+    ("r_particle_depth_feathering", "Мягкие частицы", &[("false", "Выкл"), ("true", "Вкл")], 2.0),
+    ("r_citadel_motion_blur", "Размытие движения", &[("0", "Выкл"), ("1", "Вкл")], 3.0),
+];
+const TEX_CVARS: &[&str] = &["r_texture_budget_threshold", "r_texture_budget_update_period", "r_texturefilteringquality",
+    "r_character_decal_resolution", "r_character_decal_monitor_render_res"];
+pub const PRESETS: &[(&str, &[(&str, &str)])] = &[
+    ("Минимум", &[]),
+    ("Минимум, но не плоско", &[("r_citadel_shadow_quality", "1"), ("r_citadel_ssao_quality", "1"), ("shaderquality", "1"), ("r_texture_stream_mip_bias", "1")]),
+    ("Средний", &[("r_citadel_shadow_quality", "2"), ("r_citadel_ssao_quality", "2"), ("r_citadel_fog_quality", "1"),
+        ("shaderquality", "1"), ("r_texture_stream_mip_bias", "1"), ("r_citadel_antialiasing", "1")]),
+    ("Красивый", &[("r_citadel_shadow_quality", "3"), ("r_citadel_ssao_quality", "3"), ("r_citadel_fog_quality", "2"),
+        ("shaderquality", "1"), ("r_texture_stream_mip_bias", "0"), ("r_citadel_antialiasing", "2"),
+        ("r_effects_bloom", "true"), ("r_post_bloom", "true"), ("r_arealights", "true"), ("r_particle_depth_feathering", "true")]),
+];
+
+// ---- доступ к выбору ----
+pub fn b(s: &Sel, k: &str) -> bool {
+    s.get(k).and_then(Value::as_bool).unwrap_or(false)
+}
+pub fn bd(s: &Sel, k: &str, d: bool) -> bool {
+    s.get(k).and_then(Value::as_bool).unwrap_or(d)
+}
+pub fn st<'a>(s: &'a Sel, k: &str) -> &'a str {
+    s.get(k).and_then(Value::as_str).unwrap_or("")
+}
+pub fn f(s: &Sel, k: &str) -> f64 {
+    s.get(k).and_then(Value::as_f64).unwrap_or(0.0)
+}
+pub fn vs<'a>(v: &'a Value, k: &str) -> &'a str {
+    v.get(k).and_then(Value::as_str).unwrap_or("")
+}
+pub fn arr<'a>(v: &'a Value, k: &str) -> &'a [Value] {
+    v.get(k).and_then(Value::as_array).map(|a| a.as_slice()).unwrap_or(&[])
+}
+
+pub fn fcrc(path: &str) -> R<u32> {
+    let mut f = fs::File::open(path).map_err(|e| e.to_string())?;
+    let mut h = crc32fast::Hasher::new();
+    let mut buf = vec![0u8; 1 << 22];
+    loop {
+        let n = f.read(&mut buf).map_err(|e| e.to_string())?;
+        if n == 0 {
+            break;
+        }
+        h.update(&buf[..n]);
+    }
+    Ok(h.finalize())
+}
+
+/// '+7.9%' -> 0.079; '—', пусто и мусор -> 0.
+pub fn pct(s: Option<&str>) -> f64 {
+    static RE: std::sync::OnceLock<Regex> = std::sync::OnceLock::new();
+    let re = RE.get_or_init(|| Regex::new(r"([+\-\x{2212}]?)\s*(\d+(?:\.\d+)?)\s*%").unwrap());
+    let Some(c) = re.captures(s.unwrap_or("")) else { return 0.0 };
+    let v: f64 = c[2].parse::<f64>().unwrap_or(0.0) / 100.0;
+    if &c[1] == "-" || &c[1] == "\u{2212}" { -v } else { v }
+}
+fn pv(v: &Value, k: &str) -> f64 {
+    pct(v.get(k).and_then(Value::as_str))
+}
+
+pub fn lowest_video() -> Vec<(String, String)> {
+    let t = fs::read_to_string(format!("{}/video_lowest.txt", lib())).unwrap_or_default();
+    Regex::new(r#""setting\.([^"]+)"\s+"([^"]*)""#).unwrap().captures_iter(&t).map(|c| (c[1].to_string(), c[2].to_string())).collect()
+}
+
+pub fn preset_values(name: &str) -> BTreeMap<String, String> {
+    let mut base: BTreeMap<String, String> = lowest_video().into_iter().filter(|(k, _)| GFX.iter().any(|g| g.0 == k)).collect();
+    if let Some((_, p)) = PRESETS.iter().find(|p| p.0 == name) {
+        for (k, v) in p.iter() {
+            base.insert(k.to_string(), v.to_string());
+        }
+    }
+    base
+}
+
+pub fn default_sel() -> Sel {
+    let mut s: Sel = serde_json::from_value(json!({"hud": "hidden", "hud.mode": "min", "fov": 2.40, "fov.auto": false, "particles": "reduced", "theme": true,
+        "hpbar": "rect", "vin": "burden", "vin.skin": "makiatto", "vin.fire": "izanagi", "vin.reload": true, "vin.ult": true, "vin.scope": "cross",
+        "vin.zoom": 1.35, "vin.zoom.std": false, "mod.haze": false, "mod.haze.voice": false, "mod.venator": false, "mod.violet": false,
+        "voice": true, "voice.lead": 20, "gfx.scale": 100, "gfx.preset": "Минимум, но не плоско", "phys.props": true, "keep.rugs": true, "keep.tex": true})).unwrap();
+    for o in ["soundcap", "brighterlighting", "ragdolls", "ticklines"] {
+        s.insert(format!("opt.{o}"), true.into());
+    }
+    s.insert("opt.lowdetailmap".into(), false.into()); // заменяет материалы лёгкими: объекты теряют детали
+    let (on, bar, _) = catalog::hud_mode("min").unwrap();
+    for (k, ..) in catalog::HUD_FEATS {
+        s.insert(format!("hud.{k}"), on.contains(k).into());
+    }
+    s.insert("hud.barstyle".into(), bar.into());
+    for g in catalog::ENG_GROUPS {
+        s.insert(format!("eng.{}", g.0), true.into());
+    }
+    for g in catalog::PGROUPS {
+        s.insert(format!("part.{}", g.0), true.into());
+    }
+    for h in catalog::HEROES {
+        s.insert(format!("cloth.{}", h.0), true.into());
+    }
+    for (t, ..) in VOICE {
+        s.insert(format!("voice.{t}"), true.into());
+    }
+    for (k, v) in preset_values("Минимум, но не плоско") {
+        s.insert(format!("gfx.{k}"), v.into());
+    }
+    derive(&mut s);
+    s
+}
+
+/// Признаки, которые считаются из подробных выборов.
+pub fn derive(s: &mut Sel) {
+    let p = catalog::PGROUPS.iter().any(|g| b(s, &format!("part.{}", g.0)));
+    let c = catalog::HEROES.iter().any(|h| b(s, &format!("cloth.{}", h.0)));
+    let hp = st(s, "hpbar").to_string();
+    s.insert("opt.particles".into(), p.into());
+    s.insert("opt.cloth".into(), c.into());
+    s.insert("opt.hpbars".into(), (hp == "jc").into());
+    s.insert("hpbar_rect".into(), (hp == "rect").into());
+}
+
+// ---- gameinfo.gi ----
+/// value None: строка закомментирована (параметр выключен), иначе включена со значением.
+pub fn set_cvar(text: &str, name: &str, value: Option<&str>) -> String {
+    let re = Regex::new(&format!(r#"(?m)^([ \t]*)(//[ \t]*)?"{}"[ \t]+"([^"]*)"(.*)$"#, regex::escape(name))).unwrap();
+    let m = re.captures(text);
+    match (value, m) {
+        (None, None) => text.to_string(),
+        (None, Some(c)) => {
+            if c.get(2).is_some() {
+                return text.to_string();
+            }
+            let all = c.get(0).unwrap();
+            format!("{}{}// \"{name}\" \"{}\"{}{}", &text[..all.start()], &c[1], &c[3], &c[4], &text[all.end()..])
+        }
+        (Some(v), Some(c)) => {
+            let all = c.get(0).unwrap();
+            format!("{}{}\"{name}\" \"{v}\"{}{}", &text[..all.start()], &c[1], &c[4], &text[all.end()..])
+        }
+        (Some(v), None) => {
+            let Some(at) = text.find(MARK) else { return text.to_string() };
+            let eol = text[at..].find('\n').map(|i| at + i + 1).unwrap_or(text.len());
+            format!("{}\t\t\"{name}\" \"{v}\"\n{}", &text[..eol], &text[eol..])
+        }
+    }
+}
+
+fn by_id<'a>(list: &'a [Value], id: &str) -> Option<&'a Value> {
+    list.iter().find(|x| vs(x, "id") == id)
+}
+
+/// Все параметры gameinfo.gi, которые зависят от выбора: имя -> значение или None.
+pub fn gameinfo_cvars(pack: &Value, sel: &Sel, custom: &[Value]) -> Vec<(String, Option<String>)> {
+    let mut cv: Vec<(String, Option<String>)> = Vec::new();
+    let set = |cv: &mut Vec<(String, Option<String>)>, k: &str, v: Option<String>| match cv.iter_mut().find(|x| x.0 == k) {
+        Some(x) => x.1 = v,
+        None => cv.push((k.to_string(), v)),
+    };
+    let base = arr(pack, "base");
+    let gi = by_id(base, "gameinfo").cloned().unwrap_or(Value::Null);
+    if let Some(m) = gi.get("gameinfo").and_then(Value::as_object) {
+        for (k, v) in m {
+            set(&mut cv, k, v.as_str().map(String::from));
+        }
+    }
+    let hud = st(sel, "hud");
+    if let Some(h) = by_id(base, "hud") {
+        for c in arr(h, "choice") {
+            let on = hud == vs(c, "id");
+            if let Some(m) = c.get("gameinfo").and_then(Value::as_object) {
+                for (k, v) in m {
+                    set(&mut cv, k, if on { v.as_str().map(String::from) } else { None });
+                }
+            }
+            if let Some(m) = c.get("gameinfo_off").and_then(Value::as_object) {
+                for k in m.keys() {
+                    if on {
+                        set(&mut cv, k, None);
+                    }
+                }
+            }
+        }
+    }
+    if hud == "off" {
+        for x in cv.iter_mut() {
+            if x.0.starts_with("citadel_damage_text") {
+                x.1 = None;
+            }
+        }
+    }
+    for o in arr(pack, "option") {
+        let on = b(sel, &format!("opt.{}", vs(o, "id")));
+        if let Some(m) = o.get("gameinfo").and_then(Value::as_object) {
+            for (k, v) in m {
+                set(&mut cv, k, if on { v.as_str().map(String::from) } else { None });
+            }
+        }
+    }
+    if let Some(c) = gi.get("fov").and_then(|f| f.get("cvar")).and_then(Value::as_str) {
+        set(&mut cv, c, if b(sel, "fov.auto") { None } else { Some(format!("{:.2}", f(sel, "fov"))) });
+    }
+    set(&mut cv, "props_break_max_pieces_perframe", if bd(sel, "phys.props", true) { Some("0".into()) } else { None });
+    let on: Vec<&Value> = custom.iter().filter(|e| mods::enabled(e)).collect();
+    for e in custom {
+        if let Some(m) = e.get("cvars").and_then(Value::as_object) {
+            for k in m.keys() {
+                let v = on.iter().find_map(|x| x.get("cvars").and_then(|c| c.get(k)).and_then(Value::as_str)).map(String::from);
+                set(&mut cv, k, v);
+            }
+        }
+    }
+    for (gid, vals) in catalog::eng_groups(&lib()) {
+        let on = bd(sel, &format!("eng.{gid}"), true);
+        for (k, v) in vals {
+            set(&mut cv, k, if on { Some(v.clone()) } else { None });
+        }
+    }
+    if bd(sel, "keep.tex", true) {
+        for k in TEX_CVARS {
+            set(&mut cv, k, None);
+        }
+    }
+    cv
+}
+
+// ---- video.txt ----
+pub fn set_video(text: &str, key: &str, value: &str) -> String {
+    let re = Regex::new(&format!(r#"("setting\.{}"\s+")([^"]*)(")"#, regex::escape(key))).unwrap();
+    if let Some(c) = re.captures(text) {
+        let m = c.get(0).unwrap();
+        return format!("{}{}{}{}{}", &text[..m.start()], &c[1], value, &c[3], &text[m.end()..]);
+    }
+    let nl = if text.contains("\r\n") { "\r\n" } else { "\n" };
+    let i = text.rfind('}').unwrap_or(text.len());
+    format!("{}\t\"setting.{key}\"\t\t\"{value}\"{nl}{}", &text[..i], &text[i..])
+}
+
+pub fn gfx_load(sel: &Sel) -> f64 {
+    let (mut tot, mut mx) = (0.0, 0.0);
+    for (key, _, ch, w) in GFX {
+        let mut vals: Vec<&str> = ch.iter().map(|c| c.0).collect();
+        let v = sel.get(&format!("gfx.{key}")).and_then(Value::as_str).unwrap_or(vals[0]);
+        if *key == "r_texture_stream_mip_bias" {
+            vals.reverse();
+        }
+        if let Some(i) = vals.iter().position(|x| *x == v) {
+            tot += w * i as f64 / (vals.len() as f64 - 1.0).max(1.0);
+        }
+        mx += w;
+    }
+    100.0 * tot / mx
+}
+
+/// Оценка прироста FPS (среднее, 1% low) по данным сайта.
+pub fn estimate(pack: &Value, sel: &Sel) -> (f64, f64) {
+    let (mut avg, mut low) = (1.0, 1.0);
+    let mut add = |v: &Value, est: bool| {
+        let (mut a, mut l) = (pv(v, "avg"), pv(v, "low"));
+        if a == 0.0 && est && v.get("est_avg").is_some() {
+            a = pv(v, "est_avg");
+            l = pv(v, "est_low");
+        }
+        avg *= 1.0 + a;
+        low *= 1.0 + l;
+    };
+    for bse in arr(pack, "base") {
+        if vs(bse, "id") == "gameinfo" {
+            add(bse, false);
+        } else if vs(bse, "id") == "hud" && st(sel, "hud") != "off" {
+            add(bse, false);
+            if let Some(c) = by_id(arr(bse, "choice"), st(sel, "hud")) {
+                add(c, false);
+            }
+        }
+    }
+    for o in arr(pack, "option") {
+        if !b(sel, &format!("opt.{}", vs(o, "id"))) {
+            continue;
+        }
+        if !arr(o, "choice").is_empty() {
+            if let Some(c) = by_id(arr(o, "choice"), st(sel, "particles")) {
+                add(c, false);
+            }
+        } else {
+            add(o, true);
+        }
+    }
+    let sc = pack.get("est_scale");
+    let sa = sc.and_then(|s| s.get("avg")).and_then(Value::as_f64).unwrap_or(1.0);
+    let sl = sc.and_then(|s| s.get("low")).and_then(Value::as_f64).unwrap_or(1.0);
+    (avg * sa - 1.0, low * sl - 1.0)
+}
+
+fn hidden(cmd: &mut std::process::Command) -> &mut std::process::Command {
+    use std::os::windows::process::CommandExt;
+    cmd.creation_flags(0x08000000)
+}
+
+pub fn game_running() -> bool {
+    let Ok(o) = hidden(std::process::Command::new("tasklist").args(["/NH", "/FO", "CSV"])).output() else { return false };
+    let t = String::from_utf8_lossy(&o.stdout).to_lowercase();
+    t.contains("\"deadlock.exe\"") || t.contains("\"project8.exe\"")
+}
+
+fn reg(key: &str, val: &str) -> Option<String> {
+    let o = hidden(std::process::Command::new("reg").args(["query", key, "/v", val])).output().ok()?;
+    let t = String::from_utf8_lossy(&o.stdout).into_owned();
+    t.lines().find(|l| l.contains("REG_SZ")).and_then(|l| l.split("REG_SZ").nth(1)).map(|s| s.trim().to_string())
+}
+
+pub fn find_game() -> (Option<String>, Option<String>) {
+    let mut cands: Vec<String> = Vec::new();
+    cands.extend(reg(r"HKCU\Software\Valve\Steam", "SteamPath"));
+    cands.extend(reg(r"HKLM\SOFTWARE\WOW6432Node\Valve\Steam", "InstallPath"));
+    cands.extend([r"C:\Program Files (x86)\Steam", r"C:\Program Files\Steam"].map(String::from));
+    // запись удаления Steam-игры (Deadlock = 1422450) знает точную папку, даже если Steam где-то ещё
+    if let Some(loc) = reg(r"HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\Steam App 1422450", "InstallLocation") {
+        let loc = loc.replace('\\', "/");
+        if Path::new(&format!("{loc}/game/citadel/gameinfo.gi")).is_file() {
+            let lib = loc.rsplitn(4, '/').nth(3).map(String::from);
+            return (Some(loc), lib);
+        }
+    }
+    // обычные места библиотек Steam на всех дисках
+    for d in b'C'..=b'Z' {
+        let d = d as char;
+        for sub in ["Steam", "SteamLibrary", "Games/Steam", "Games/SteamLibrary", "Program Files (x86)/Steam", "Program Files/Steam"] {
+            let p = format!("{d}:/{sub}");
+            if Path::new(&format!("{p}/steamapps")).is_dir() {
+                cands.push(p);
+            }
+        }
+    }
+    let re = Regex::new(r#""path"\s+"([^"]+)""#).unwrap();
+    let mut libs: Vec<String> = Vec::new();
+    for s in cands {
+        let s = s.replace('\\', "/");
+        libs.push(s.clone());
+        if let Ok(t) = fs::read(format!("{s}/steamapps/libraryfolders.vdf")) {
+            for c in re.captures_iter(&String::from_utf8_lossy(&t)) {
+                libs.push(c[1].replace("\\\\", "/").replace('\\', "/"));
+            }
+        }
+    }
+    let mut seen = std::collections::HashSet::new();
+    for l in libs {
+        if !seen.insert(l.to_lowercase()) {
+            continue;
+        }
+        let g = format!("{l}/steamapps/common/Deadlock");
+        if Path::new(&format!("{g}/game/citadel/gameinfo.gi")).is_file() {
+            return (Some(g), Some(l));
+        }
+    }
+    (None, None)
+}
+
+fn http_get(url: &str, timeout: u64) -> R<ureq::Body> {
+    let agent: ureq::Agent = ureq::Agent::config_builder().timeout_global(Some(std::time::Duration::from_secs(timeout))).build().into();
+    agent.get(url).header("User-Agent", "Mozilla/5.0").call().map(|r| r.into_body()).map_err(|e| e.to_string())
+}
+
+pub fn http_bytes(url: &str, timeout: u64, prog: &mut dyn FnMut(u64, u64)) -> R<Vec<u8>> {
+    let body = http_get(url, timeout)?;
+    let total = body.content_length().unwrap_or(0);
+    let mut rd = body.into_reader();
+    let (mut out, mut buf) = (Vec::new(), vec![0u8; 1 << 17]);
+    loop {
+        let n = rd.read(&mut buf).map_err(|e| e.to_string())?;
+        if n == 0 {
+            break;
+        }
+        out.extend_from_slice(&buf[..n]);
+        prog(out.len() as u64, total);
+    }
+    Ok(out)
+}
+
+pub type Log<'a> = &'a dyn Fn(String);
+pub type Prog<'a> = &'a dyn Fn(&str, f64);
+pub type Ask<'a> = &'a dyn Fn(&str) -> bool;
+type Build<'a> = Box<dyn Fn(&str) -> R<()> + 'a>;
+
+#[derive(Clone)]
+pub struct Engine {
+    pub state: Value,
+    pub pack: Value,
+    pub game: Option<String>,
+    pub steam: Option<String>,
+    pub citadel: String,
+    pub addons: String,
+    pub gi: String,
+    pub store_dir: String,
+}
+
+impl Engine {
+    pub fn new() -> Engine {
+        let data = data();
+        let _ = fs::create_dir_all(&data);
+        let state = fs::read_to_string(format!("{data}/mylock.json")).ok().and_then(|t| serde_json::from_str(&t).ok()).filter(Value::is_object).unwrap_or(json!({}));
+        let mut e = Engine { state, pack: Value::Null, game: None, steam: None, citadel: String::new(), addons: String::new(), gi: String::new(), store_dir: data.clone() };
+        let (mut g, mut steam) = (e.state.get("game").and_then(Value::as_str).map(String::from), e.state.get("steam").and_then(Value::as_str).map(String::from));
+        if !g.as_deref().is_some_and(|g| Path::new(g).is_dir()) {
+            (g, steam) = find_game();
+        }
+        e.set_game(g, steam);
+        e.load_pack();
+        e.seed_mods();
+        e
+    }
+
+    pub fn store(&self) -> &'static mods::Store {
+        // одно хранилище на процесс: кэш списков файлов модов общий для окна и потока установки
+        static S: std::sync::OnceLock<mods::Store> = std::sync::OnceLock::new();
+        S.get_or_init(|| mods::Store::new(&self.store_dir))
+    }
+
+    pub fn items(&self) -> &[Value] {
+        self.state.get("custom").and_then(Value::as_array).map(|a| a.as_slice()).unwrap_or(&[])
+    }
+
+    pub fn items_mut(&mut self) -> &mut Vec<Value> {
+        let o = self.state.as_object_mut().unwrap();
+        if !o.get("custom").is_some_and(Value::is_array) {
+            o.insert("custom".into(), json!([]));
+        }
+        o.get_mut("custom").unwrap().as_array_mut().unwrap()
+    }
+
+    pub fn owned(&self) -> Map<String, Value> {
+        self.state.get("owned").and_then(Value::as_object).cloned().unwrap_or_default()
+    }
+
+    pub fn autofix(&self) -> bool {
+        self.state.get("autofix").and_then(Value::as_bool).unwrap_or(true)
+    }
+
+    /// Встроенные моды появляются в «Установленных» один раз, выключенными.
+    pub fn seed_mods(&mut self) {
+        if self.game.is_none() {
+            return;
+        }
+        let lib = lib();
+        let imgs = |pre: &str| -> Vec<Value> {
+            let mut v: Vec<String> = fs::read_dir(format!("{lib}/modimg")).map(|rd| rd.flatten().filter_map(|d| d.file_name().into_string().ok()).filter(|f| f.starts_with(&format!("{pre}_"))).collect()).unwrap_or_default();
+            v.sort();
+            v.into_iter().map(Value::from).collect()
+        };
+        let mut seeded: Vec<String> = self.state.get("seeded").and_then(|v| serde_json::from_value(v.clone()).ok()).unwrap_or_default();
+        let (addons, owned) = (self.addons.clone(), self.owned());
+        for (key, file, name, note, img, group, glow) in SEEDS {
+            let src = format!("{lib}/{file}");
+            if seeded.iter().any(|s| s == key) || !Path::new(&src).is_file() {
+                continue;
+            }
+            let store = self.store();
+            if let Ok(mut e) = store.add_vpk(self.items_mut(), &src, name, &addons, &owned, false, note) {
+                let id = mods::s(&e, "id").to_string();
+                e["images"] = Value::Array(imgs(img));
+                if !group.is_empty() {
+                    e["group"] = (*group).into();
+                }
+                if *glow {
+                    e["cvars"] = Value::Object(GLOW_CV.iter().map(|(k, v)| (k.to_string(), Value::from(*v))).collect());
+                }
+                if let Some(x) = self.items_mut().iter_mut().find(|x| mods::s(x, "id") == id) {
+                    *x = e;
+                }
+                seeded.push(key.to_string());
+            }
+        }
+        for (_, _, name, _, img, ..) in SEEDS {
+            let im = imgs(img);
+            for e in self.items_mut().iter_mut() {
+                if mods::s(e, "name") == *name && e.get("images").is_none() {
+                    e["images"] = Value::Array(im.clone());
+                }
+            }
+        }
+        self.state["seeded"] = json!(seeded);
+        self.save();
+    }
+
+    pub fn set_game(&mut self, g: Option<String>, steam: Option<String>) {
+        self.game = g.map(|x| x.replace('\\', "/"));
+        self.steam = steam.map(|x| x.replace('\\', "/"));
+        if let Some(g) = &self.game {
+            self.citadel = format!("{g}/game/citadel");
+            self.addons = format!("{}/addons", self.citadel);
+            self.gi = format!("{}/gameinfo.gi", self.citadel);
+        }
+    }
+
+    pub fn save(&mut self) {
+        self.state["game"] = json!(self.game.as_deref().map(|g| g.replace('/', "\\")));
+        self.state["steam"] = json!(self.steam.as_deref().map(|g| g.replace('/', "\\")));
+        let t = serde_json::to_string_pretty(&self.state).unwrap();
+        let _ = fs::write(format!("{}/mylock.json", data()), t);
+    }
+
+    pub fn load_pack(&mut self) {
+        let p = format!("{}/pack-data.json", data());
+        let p = if Path::new(&p).is_file() { p } else { format!("{}/pack-data.json", lib()) };
+        self.pack = fs::read_to_string(p).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or(json!({"base": [], "option": [], "files": {}, "group": []}));
+    }
+
+    pub fn refresh_pack(&mut self) -> R<()> {
+        let html = String::from_utf8_lossy(&http_bytes(SITE, 30, &mut |_, _| {})?).into_owned();
+        let re = Regex::new(r#"(?s)<script id="pack-data" type="application/json">(.*?)</script>"#).unwrap();
+        let m = re.captures(&html).ok_or("на главной странице сайта нет данных паков")?;
+        let d: Value = serde_json::from_str(&m[1]).map_err(|e| e.to_string())?;
+        if d.get("option").is_none() || d.get("files").is_none() {
+            return Err("данные паков в непонятной форме".into());
+        }
+        fs::write(format!("{}/pack-data.json", data()), &m[1]).map_err(|e| e.to_string())?;
+        self.load_pack();
+        Ok(())
+    }
+
+    fn file(&self, name: &str) -> &Value {
+        &self.pack["files"][name]
+    }
+    fn part0(&self, name: &str) -> &Value {
+        &self.file(name)["parts"][0]
+    }
+    fn num(&self, name: &str) -> i64 {
+        self.file(name)["num"].as_i64().unwrap_or(0)
+    }
+
+    /// Скачивание пака в кэш (сырой deflate, проверка размера и CRC).
+    pub fn get_pack_vpk(&self, name: &str, prog: Option<Prog>) -> R<String> {
+        let part = self.part0(name);
+        let size = part["size"].as_u64().unwrap_or(0);
+        let crc = part["crc"].as_u64().unwrap_or(0) as u32;
+        let cache = format!("{}/cache", data());
+        fs::create_dir_all(&cache).map_err(|e| e.to_string())?;
+        let out = format!("{cache}/{name}");
+        if fs::metadata(&out).map(|m| m.len()).ok() == Some(size) && fcrc(&out)? == crc {
+            return Ok(out);
+        }
+        let urls: Vec<String> = match &part["url"] {
+            Value::Array(a) => a.iter().filter_map(|x| x.as_str().map(String::from)).collect(),
+            Value::String(s) => vec![s.clone()],
+            _ => vec![],
+        };
+        let csize = part["csize"].as_u64().unwrap_or(1).max(1);
+        let mut raw = Vec::new();
+        for u in urls {
+            let before = raw.len() as u64;
+            let chunk = http_bytes(&format!("{SITE}{u}"), 600, &mut |n, _| {
+                if let Some(p) = prog {
+                    p(&format!("скачивание {name}"), (before + n) as f64 / csize as f64);
+                }
+            })?;
+            raw.extend(chunk);
+        }
+        let mut d = flate2::read::DeflateDecoder::new(&raw[..]);
+        let mut data = Vec::new();
+        d.read_to_end(&mut data).map_err(|e| format!("{name}: {e}"))?;
+        if data.len() as u64 != size || crc32fast::hash(&data) != crc {
+            return Err(format!("{name}: скачанный файл не сошёлся по размеру или CRC"));
+        }
+        fs::write(&out, data).map_err(|e| e.to_string())?;
+        Ok(out)
+    }
+
+    fn libsig(&self, names: &[&str]) -> String {
+        let lib = lib();
+        names.iter().map(|n| {
+            let m = fs::metadata(format!("{lib}/{n}")).ok();
+            let mt = m.as_ref().and_then(|m| m.modified().ok()).and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map(|d| d.as_secs()).unwrap_or(0);
+            format!("{n}:{}:{mt}", m.map(|m| m.len()).unwrap_or(0))
+        }).collect::<Vec<_>>().join(";")
+    }
+
+    pub fn hud_want(sel: &Sel) -> Vec<(String, bool)> {
+        let mut w: Vec<(String, bool)> = catalog::HUD_FEATS.iter().map(|(k, hk, _, _, d)| (hk.to_string(), bd(sel, &format!("hud.{k}"), *d))).collect();
+        let stl = st(sel, "hud.barstyle");
+        w.push(("barsCL".into(), stl == "cl"));
+        w.push(("barsMin".into(), stl == "min" || stl.is_empty()));
+        w
+    }
+
+    /// slot -> (ключ содержимого, построение в файл, подпись).
+    pub fn plan<'a>(&'a self, sel: &'a Sel, prog: Prog<'a>) -> BTreeMap<i64, (String, Build<'a>, String)> {
+        let mut items: BTreeMap<i64, (String, Build<'a>, String)> = BTreeMap::new();
+        let lib = lib();
+        let hudfile = match st(sel, "hud") { "cumulative" => Some("hud.vpk"), "hidden" => Some("hud_nodamage.vpk"), "vanilla" => Some("hud_vanilla.vpk"), _ => None };
+        let theme = b(sel, "theme");
+        let voice = b(sel, "voice") && hudfile.is_some();
+        let trig: Vec<(i64, bool)> = VOICE.iter().map(|(t, ..)| (*t, bd(sel, &format!("voice.{t}"), true))).collect();
+        let lead = sel.get("voice.lead").and_then(Value::as_f64).unwrap_or(20.0) as i64;
+        if hudfile.is_some() || theme {
+            let want = if hudfile.is_some() { Self::hud_want(sel) } else { vec![] };
+            let crc = hudfile.map(|h| self.part0(h)["crc"].to_string()).unwrap_or_default();
+            let key = format!("hud|{}|{crc}|{theme}|{voice}|{:?}|{lead}|{:?}|{}", hudfile.unwrap_or("None"), if voice { trig.clone() } else { vec![] }, want,
+                              self.libsig(&["theme_pink.vpk", "voice_hud.vpk"]));
+            let lib = lib.clone();
+            let trig = trig.clone();
+            items.insert(1, (key, Box::new(move |dst: &str| {
+                let mut files = match hudfile { Some(h) => vpk::read(&self.get_pack_vpk(h, Some(prog))?)?, None => vpk::Files::new() };
+                if !want.is_empty() {
+                    let k = "panorama/scripts/hudpp_settings.vjs_c";
+                    let d = files.get(k).ok_or("в HUD++ нет скрипта настроек")?.clone();
+                    files.insert(k.into(), hud_patch(&d, &want)?);
+                }
+                if theme {
+                    files.extend(vpk::read(&format!("{lib}/theme_pink.vpk"))?);
+                }
+                if voice {
+                    let mut v = vpk::read(&format!("{lib}/voice_hud.vpk"))?;
+                    let k = "panorama/scripts/timer_audio.vjs_c";
+                    let d = v.get(k).ok_or("нет скрипта озвучки")?.clone();
+                    v.insert(k.into(), voice_script(&d, &trig, lead)?);
+                    files.extend(v);
+                }
+                vpk::write(dst, &files)
+            }), if hudfile.is_some() { "HUD++ и тема".into() } else { "розовая тема".into() }));
+        }
+        for o in arr(&self.pack, "option") {
+            let id = vs(o, "id").to_string();
+            if !b(sel, &format!("opt.{id}")) {
+                continue;
+            }
+            let title = vs(o, "title").to_string();
+            let pak = vs(o, "pak").to_string();
+            if id == "particles" {
+                let Some(pak) = by_id(arr(o, "choice"), st(sel, "particles")).map(|c| vs(c, "pak").to_string()) else { continue };
+                let on: Vec<&'static str> = catalog::PGROUPS.iter().filter(|g| b(sel, &format!("part.{}", g.0))).map(|g| g.0).collect();
+                let key = format!("part|{pak}|{}|{:?}", self.part0(&pak)["crc"], on);
+                let n = self.num(&pak);
+                items.insert(n, (key, Box::new(move |dst: &str| self.build_filtered(dst, &pak, &|k: &str| {
+                    if k.starts_with("particles/") || k.starts_with("models/") { on.contains(&catalog::pgroup(k)) } else { true }
+                }, prog)), title));
+                continue;
+            }
+            if id == "cloth" {
+                let heroes: Vec<&'static str> = catalog::HEROES.iter().filter(|h| b(sel, &format!("cloth.{}", h.0))).map(|h| h.0).collect();
+                let key = format!("cloth|{}|{:?}", self.part0(&pak)["crc"], heroes);
+                let n = self.num(&pak);
+                let label = format!("Ткань выключена у героев: {}", heroes.len());
+                items.insert(n, (key, Box::new(move |dst: &str| self.build_filtered(dst, &pak, &|k: &str| {
+                    if k.starts_with("models/") { catalog::cloth_hero(k).is_some_and(|h| heroes.contains(&h)) } else { true }
+                }, prog)), label));
+                continue;
+            }
+            if id == "lowdetailmap" && b(sel, "keep.rugs") {
+                let key = format!("pack|{pak}|{}|norug", self.part0(&pak)["crc"]);
+                let n = self.num(&pak);
+                items.insert(n, (key, Box::new(move |dst: &str| self.build_filtered(dst, &pak, &|k: &str| !k.contains("rug") && !k.contains("carpet"), prog)), title));
+                continue;
+            }
+            if !pak.is_empty() {
+                let key = format!("pack|{pak}|{}", self.part0(&pak)["crc"]);
+                let n = self.num(&pak);
+                items.insert(n, (key, Box::new(move |dst: &str| fs::copy(self.get_pack_vpk(&pak, Some(prog))?, dst).map(|_| ()).map_err(|e| e.to_string())), title));
+            }
+        }
+        let copy = |name: &'static str| -> Build<'a> {
+            let lib = lib.clone();
+            Box::new(move |dst: &str| fs::copy(format!("{lib}/{name}"), dst).map(|_| ()).map_err(|e| e.to_string()))
+        };
+        if b(sel, "hpbar_rect") {
+            items.insert(SLOT_HPBAR, (format!("lib|{}", self.libsig(&["hpbar_rect.vpk"])), copy("hpbar_rect.vpk"), "прямоугольная полоска HP".into()));
+        }
+        if voice {
+            items.insert(SLOT_VOICE, (format!("lib|{}", self.libsig(&["voice_audio.vpk"])), copy("voice_audio.vpk"), "озвучка таймеров".into()));
+        }
+        match st(sel, "vin") {
+            "old" => {
+                items.insert(SLOT_VIN, (format!("lib|{}", self.libsig(&["vin_old.vpk"])), copy("vin_old.vpk"), "Виндикта: Makiatto + JU + M4A1-S".into()));
+            }
+            "burden" => {
+                let scope = st(sel, "vin.scope").to_string();
+                let zoom = if b(sel, "vin.zoom.std") { None } else { Some(f(sel, "vin.zoom")) };
+                let mut names: Vec<String> = vec!["vin_core.vpk".into()];
+                for g in ["reload", "ult"] {
+                    names.push(format!("vin_{g}_{}.vpk", if b(sel, &format!("vin.{g}")) { "izanagi" } else { "alt" }));
+                }
+                if scope != "std" {
+                    names.push(if scope == "cross" { "vin_scope_izanagi.vpk" } else { "vin_scope_alt.vpk" }.into());
+                }
+                let fire = st(sel, "vin.fire").to_string();
+                if fire != "std" {
+                    names.push(if fire == "izanagi" { "vin_fire_izanagi.vpk" } else { "vin_fire_alt.vpk" }.into());
+                }
+                let skin = st(sel, "vin.skin").to_string();
+                if !(skin == "std" && zoom.is_none() && scope == "std" && fire == "std" && !b(sel, "vin.reload") && !b(sel, "vin.ult")) {
+                    let nr: Vec<&str> = names.iter().map(String::as_str).collect();
+                    let zs = zoom.map(|z| format!("{z}")).unwrap_or("None".into());
+                    let key = format!("lib|{}|{skin}|{zs}", self.libsig(&nr));
+                    let label = format!("Виндикта: Burden{}", if skin == "std" { " (стандартный скин)" } else { " + Makiatto" });
+                    let lib = lib.clone();
+                    items.insert(SLOT_VIN, (key, Box::new(move |dst: &str| {
+                        let hud_scope = ["panorama/layout", "panorama/scripts", "panorama/styles"];
+                        let mut files = vpk::Files::new();
+                        for n in &names {
+                            files.extend(vpk::read(&format!("{lib}/{n}"))?);
+                        }
+                        if skin == "std" {
+                            files.retain(|k, _| hud_scope.iter().any(|p| k.starts_with(p)) || k.starts_with("sounds/") || k.starts_with("panorama/images/hud/crosshair/"));
+                        }
+                        let fov = "panorama/scripts/vindicta_scope_fov/vindicta_scope_fov.vjs_c";
+                        if zoom.is_none() && scope == "std" {
+                            files.retain(|k, _| !hud_scope.iter().any(|p| k.starts_with(p)));
+                        } else if let Some(d) = files.get(fov).cloned() {
+                            files.insert(fov.into(), zoom_patch(&d, zoom)?);
+                        }
+                        vpk::write(dst, &files)
+                    }), label));
+                }
+            }
+            _ => {}
+        }
+        let af = self.autofix();
+        let its = self.items();
+        for e in mods::Store::order(its) {
+            if !self.store().effective(its, e, af) {
+                continue; // весь мод перекрыт более сильным: ставить нечего
+            }
+            let e = e.clone();
+            let (sl, key, name) = (mods::slot(&e), self.store().key(its, &e, af), mods::s(&e, "name").to_string());
+            items.insert(sl, (key, Box::new(move |dst: &str| self.store().build(self.items(), &e, dst, af)), name));
+        }
+        for (key, slot, name, title) in HERO_MODS {
+            if b(sel, key) {
+                items.insert(*slot, (format!("lib|{}", self.libsig(&[name])), copy(name), title.to_string()));
+            }
+        }
+        items
+    }
+
+    fn build_filtered(&self, dst: &str, pak: &str, keep: &dyn Fn(&str) -> bool, prog: Prog) -> R<()> {
+        let files = vpk::read(&self.get_pack_vpk(pak, Some(prog))?)?;
+        vpk::write(dst, &files.into_iter().filter(|(k, _)| keep(k)).collect())
+    }
+
+    pub fn slot_path(&self, slot: i64) -> String {
+        format!("{}/pak{slot:02}_dir.vpk", self.addons)
+    }
+
+    pub fn managed_slots(&self) -> Vec<i64> {
+        let mut s: std::collections::BTreeSet<i64> = self.pack["files"].as_object().map(|m| m.values().filter_map(|f| f["num"].as_i64()).collect()).unwrap_or_default();
+        s.extend([SLOT_VIN, SLOT_HPBAR, SLOT_VOICE]);
+        s.extend(HERO_MODS.iter().map(|m| m.1));
+        s.extend(self.items().iter().map(mods::slot));
+        s.extend(self.owned().keys().filter_map(|k| k.parse::<i64>().ok()));
+        s.into_iter().collect()
+    }
+
+    pub fn apply(&mut self, sel: &mut Sel, log: Log, prog: Prog, ask: Ask) -> R<()> {
+        derive(sel);
+        if self.game.is_none() {
+            return Err("папка Deadlock не найдена".into());
+        }
+        if game_running() {
+            return Err("Deadlock запущен. Закройте игру и нажмите снова.".into());
+        }
+        fs::create_dir_all(&self.addons).map_err(|e| e.to_string())?;
+        let stamp = win::stamp();
+        let bak = format!("{}/backup/{stamp}", data());
+        let backup = |path: &str| -> R<()> {
+            fs::create_dir_all(&bak).map_err(|e| e.to_string())?;
+            fs::copy(path, format!("{bak}/{}", Path::new(path).file_name().unwrap().to_string_lossy())).map(|_| ()).map_err(|e| e.to_string())
+        };
+        let mut owned = self.owned();
+        if self.state.get("first_run").is_none() {
+            self.state["first_run"] = stamp.clone().into();
+            for slot in self.managed_slots() {
+                let p = self.slot_path(slot);
+                if Path::new(&p).is_file() {
+                    owned.insert(slot.to_string(), json!({"crc": fcrc(&p)?, "key": null}));
+                    log(format!("принял pak{slot:02} как своё (поставлено раньше через CompLock или вручную)"));
+                }
+            }
+        }
+        let sel_ro = sel.clone();
+        let mut changed = 0;
+        {
+            let this: &Engine = self;
+            let items = this.plan(&sel_ro, prog);
+            for slot in this.managed_slots() {
+                let p = this.slot_path(slot);
+                let rec = owned.get(&slot.to_string()).cloned();
+                let exists = Path::new(&p).is_file();
+                let Some((key, build, label)) = items.get(&slot) else {
+                    if rec.is_some() && exists {
+                        if fcrc(&p)? as u64 != rec.as_ref().unwrap()["crc"].as_u64().unwrap_or(0) {
+                            backup(&p)?;
+                            log(format!("pak{slot:02}: файл менялся не нами, копия в {bak}"));
+                        }
+                        fs::remove_file(&p).map_err(|e| e.to_string())?;
+                        log(format!("убрал pak{slot:02}"));
+                        changed += 1;
+                    }
+                    owned.remove(&slot.to_string());
+                    continue;
+                };
+                let rec_crc = rec.as_ref().and_then(|r| r["crc"].as_u64());
+                if exists && rec.as_ref().is_some_and(|r| r["key"].as_str() == Some(key.as_str())) && rec_crc == Some(fcrc(&p)? as u64) {
+                    log(format!("pak{slot:02} {label}: уже актуально"));
+                    continue;
+                }
+                let tmp = format!("{p}{TEMP}");
+                prog(&format!("сборка {label}"), 0.0);
+                build(&tmp)?;
+                let new_crc = fcrc(&tmp)?;
+                if exists {
+                    let cur = fcrc(&p)?;
+                    if cur == new_crc {
+                        let _ = fs::remove_file(&tmp);
+                        owned.insert(slot.to_string(), json!({"crc": cur, "key": key}));
+                        log(format!("pak{slot:02} {label}: такой же файл уже лежит"));
+                        continue;
+                    }
+                    if rec_crc != Some(cur as u64) {
+                        if !ask(&format!("В pak{slot:02}_dir.vpk лежит чужой файл или изменённый вручную. Заменить его на «{label}»? Копия останется в папке резервных копий.")) {
+                            let _ = fs::remove_file(&tmp);
+                            log(format!("pak{slot:02}: оставил как есть по вашему выбору"));
+                            continue;
+                        }
+                        backup(&p)?;
+                    }
+                }
+                fs::rename(&tmp, &p).or_else(|_| fs::copy(&tmp, &p).map(|_| { let _ = fs::remove_file(&tmp); })).map_err(|e| e.to_string())?;
+                owned.insert(slot.to_string(), json!({"crc": new_crc, "key": key}));
+                log(format!("pak{slot:02}: {label}"));
+                changed += 1;
+            }
+        }
+        self.state["owned"] = Value::Object(owned);
+        self.apply_gameinfo(sel, log)?;
+        self.apply_video(sel, log)?;
+        self.state["sel"] = Value::Object(sel.clone());
+        self.state["applied"] = Value::Object(sel.clone());
+        self.state["applied_custom"] = json!([mods::Store::signature(self.items()), self.autofix()]);
+        self.save();
+        log(format!("готово, файлов изменено: {changed}"));
+        Ok(())
+    }
+
+    fn apply_gameinfo(&self, sel: &Sel, log: Log) -> R<()> {
+        let cur = fs::read_to_string(&self.gi).map_err(|e| e.to_string())?;
+        let text = if cur.contains(MARK) { cur.clone() } else { fs::read_to_string(format!("{}/gameinfo_template.gi", lib())).map_err(|e| e.to_string())? };
+        let nl = if text.contains("\r\n") { "\r\n" } else { "\n" };
+        let mut text = text.replace("\r\n", "\n");
+        for (k, v) in gameinfo_cvars(&self.pack, sel, self.items()) {
+            text = set_cvar(&text, &k, v.as_deref());
+        }
+        let text = text.replace('\n', nl);
+        if text != cur {
+            let bk = format!("{}.mylock-bak", self.gi);
+            if !Path::new(&bk).is_file() {
+                fs::copy(&self.gi, &bk).map_err(|e| e.to_string())?;
+            }
+            fs::write(&self.gi, text).map_err(|e| e.to_string())?;
+            log("gameinfo.gi обновлён".into());
+        } else {
+            log("gameinfo.gi без изменений".into());
+        }
+        Ok(())
+    }
+
+    fn video_files(&self) -> Vec<String> {
+        let mut out = vec![format!("{}/cfg/video.txt", self.citadel)];
+        if let Some(s) = &self.steam {
+            if let Ok(rd) = fs::read_dir(format!("{s}/userdata")) {
+                for d in rd.flatten() {
+                    out.push(format!("{}/1422450/local/cfg/video.txt", slash(&d.path())));
+                }
+            }
+        }
+        out.into_iter().filter(|p| Path::new(p).is_file()).collect()
+    }
+
+    fn apply_video(&self, sel: &Sel, log: Log) -> R<()> {
+        let mut values: Vec<(String, String)> = sel.iter().filter(|(k, _)| k.starts_with("gfx.") && *k != "gfx.scale" && *k != "gfx.preset")
+            .map(|(k, v)| (k[4..].to_string(), v.as_str().map(String::from).unwrap_or_else(|| v.to_string()))).collect();
+        let scale = sel.get("gfx.scale").and_then(Value::as_f64).unwrap_or(100.0) / 100.0;
+        values.push(("mat_viewportscale".into(), fmt_g(scale)));
+        for p in self.video_files() {
+            let raw = String::from_utf8_lossy(&fs::read(&p).map_err(|e| e.to_string())?).into_owned();
+            let mut text = raw.clone();
+            for (k, v) in &values {
+                text = set_video(&text, k, v);
+            }
+            if text != raw {
+                let bk = format!("{p}.mylock-bak");
+                if !Path::new(&bk).is_file() {
+                    fs::copy(&p, &bk).map_err(|e| e.to_string())?;
+                }
+                fs::write(&p, text).map_err(|e| e.to_string())?;
+                let short = self.steam.as_deref().map(|s| p.replace(s, "…")).unwrap_or(p.clone());
+                log(format!("video.txt обновлён: {short}"));
+            }
+        }
+        Ok(())
+    }
+
+    pub fn remove_all(&mut self, log: Log) -> R<()> {
+        if game_running() {
+            return Err("Deadlock запущен. Закройте игру.".into());
+        }
+        let owned = self.owned();
+        for slot in owned.keys() {
+            let n: i64 = slot.parse().unwrap_or(0);
+            let p = self.slot_path(n);
+            if Path::new(&p).is_file() {
+                fs::remove_file(&p).map_err(|e| e.to_string())?;
+                log(format!("убрал pak{n:02}"));
+            }
+        }
+        self.state["owned"] = json!({});
+        let bk = format!("{}.mylock-bak", self.gi);
+        if Path::new(&bk).is_file() {
+            fs::copy(&bk, &self.gi).map_err(|e| e.to_string())?;
+            log("gameinfo.gi возвращён к состоянию до приложения".into());
+        }
+        self.save();
+        Ok(())
+    }
+}
+
+/// Как "%g" в Python для масштаба рендера: 1 -> "1", 0.85 -> "0.85".
+pub fn fmt_g(x: f64) -> String {
+    let s = format!("{:.6}", x);
+    s.trim_end_matches('0').trim_end_matches('.').to_string()
+}
+
+/// Кратность прицела: SCOPE_ASPECT в скрипте. None: стандарт игры (порог выше любого значения).
+fn zoom_patch(data: &[u8], zoom: Option<f64>) -> R<Vec<u8>> {
+    vres::edit_data(data, |src| {
+        let v = zoom.unwrap_or(3.5);
+        let a = Regex::new(r"const SCOPE_ASPECT = [0-9.]+;").unwrap();
+        let l = Regex::new(r#"const PRESET_LABEL = "[^"]*";"#).unwrap();
+        if !a.is_match(&src) || !l.is_match(&src) {
+            return Err("в скрипте прицела не нашлись SCOPE_ASPECT и PRESET_LABEL".into());
+        }
+        let src = a.replacen(&src, 1, format!("const SCOPE_ASPECT = {v:.4};").as_str()).into_owned();
+        Ok(l.replacen(&src, 1, format!("const PRESET_LABEL = \"{v:.2}\";").as_str()).into_owned())
+    })
+}
+
+fn hud_patch(data: &[u8], want: &[(String, bool)]) -> R<Vec<u8>> {
+    vres::edit_data(data, |src| {
+        let m = Regex::new(r"(?s)var DEFAULTS = \{(.*?)\};").unwrap().captures(&src).ok_or("в скрипте HUD++ не нашёлся список DEFAULTS")?.get(1).unwrap();
+        let mut block = m.as_str().to_string();
+        for (k, v) in want {
+            let re = Regex::new(&format!(r"\b{}: (?:true|false)", regex::escape(k))).unwrap();
+            if !re.is_match(&block) {
+                return Err(format!("в DEFAULTS HUD++ нет параметра {k}"));
+            }
+            block = re.replacen(&block, 1, format!("{k}: {v}").as_str()).into_owned();
+        }
+        Ok(format!("{}{}{}", &src[..m.start()], block, &src[m.end()..]))
+    })
+}
+
+fn voice_script(data: &[u8], trig: &[(i64, bool)], lead: i64) -> R<Vec<u8>> {
+    vres::edit_data(data, |src| {
+        let ent: Vec<String> = VOICE.iter().zip(trig).filter(|(_, t)| t.1).map(|((t, ev, _), _)| format!("    {}: \"{ev}\"", (t - lead).max(1))).collect();
+        let block = if ent.is_empty() { "var TRIGGERS = {};".to_string() } else { format!("var TRIGGERS = {{\n{}\n}};", ent.join(",\n")) };
+        let re = Regex::new(r"(?s)var TRIGGERS = \{.*?\};").unwrap();
+        if !re.is_match(&src) {
+            return Err("в скрипте озвучки не нашёлся список TRIGGERS".into());
+        }
+        Ok(re.replacen(&src, 1, regex::NoExpand(&block)).into_owned())
+    })
+}
+
+#[cfg(test)]
+mod t {
+    use super::*;
+    #[test]
+    fn text() {
+        assert_eq!(pct(Some("7.9%")), 0.079);
+        assert_eq!(pct(Some("+7.9%")), 0.079);
+        assert_eq!(pct(Some("\u{2212}1.5%")), -0.015);
+        assert_eq!(pct(Some("—")), 0.0);
+        let t = "ConVars\n{\n\t// CompLock Pack Builder\n\t\"a\" \"1\"\n\t// \"b\" \"2\"\n}\n";
+        let t = set_cvar(t, "a", None);
+        assert!(t.contains("// \"a\" \"1\""));
+        let t = set_cvar(&t, "b", Some("5"));
+        assert!(t.contains("\t\"b\" \"5\"") && !t.contains("// \"b\""));
+        let t = set_cvar(&t, "c", Some("9"));
+        assert!(t.find("\"c\" \"9\"").unwrap() < t.find("// \"a\"").unwrap());
+        assert_eq!(set_video("{\n\t\"setting.x\"\t\t\"1\"\r\n}", "x", "2").matches("\"2\"").count(), 1);
+        assert_eq!(set_video("{\n\t\"setting.x\"\t\t\"1\"\r\n}", "y", "3").matches("\"setting.y\"").count(), 1);
+        assert_eq!(fmt_g(1.0), "1");
+        assert_eq!(fmt_g(0.85), "0.85");
+    }
+}

@@ -1,0 +1,179 @@
+#![cfg_attr(not(test), windows_subsystem = "windows")]
+mod app;
+mod audio;
+mod browse;
+mod catalog;
+mod db;
+mod engine;
+mod mods;
+mod tabs;
+mod ui;
+mod vpk;
+mod vres;
+mod win;
+
+use std::path::Path;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
+use ui::*;
+
+/// Первый запуск одиночного exe: папка установки, потом распаковка модов с прогрессом.
+struct Setup {
+    path: String,
+    link: bool,
+    err: String,
+    /// прогресс распаковки в десятых процента; None, пока не начали
+    prog: Option<Arc<AtomicU64>>,
+    done: Arc<Mutex<Option<Result<(), String>>>>,
+}
+
+enum Screen {
+    Setup(Setup),
+    Main(Box<app::Main>),
+}
+
+struct App(Screen);
+
+impl Setup {
+    fn start(&mut self, ctx: &egui::Context) {
+        let p = Arc::new(AtomicU64::new(0));
+        self.prog = Some(p.clone());
+        let (done, ctx) = (self.done.clone(), ctx.clone());
+        std::thread::spawn(move || {
+            let r = engine::ensure_lib(&|d, t| {
+                p.store(d * 1000 / t.max(1), Ordering::Relaxed);
+                ctx.request_repaint();
+            });
+            *done.lock().unwrap() = Some(r.map(|_| ()));
+            ctx.request_repaint();
+        });
+    }
+
+    fn go(&mut self, ctx: &egui::Context) {
+        let p = self.path.trim().replace('/', "\\");
+        if let Err(e) = std::fs::create_dir_all(&p) {
+            self.err = format!("Папка недоступна: {e}");
+            return;
+        }
+        if win::free_space(&p).is_some_and(|f| f < 1 << 30) {
+            self.err = "В этой папке меньше 1 ГБ свободного места, выберите другую.".into();
+            return;
+        }
+        if let Err(e) = engine::set_home(&p) {
+            self.err = format!("Папка недоступна: {e}");
+            return;
+        }
+        if self.link {
+            app::desktop_link();
+        }
+        self.start(ctx);
+    }
+
+    fn ui(&mut self, ui: &mut egui::Ui) {
+        ui.add_space(18.0);
+        if let Some(p) = &self.prog {
+            ui.add_space(150.0);
+            ui.vertical_centered(|ui| {
+                ui.label(t(format!("Распаковываю моды… {}%", p.load(Ordering::Relaxed) / 10), 17.0, TXT));
+            });
+            return;
+        }
+        ui.label(tb("Куда установить VASU+?", 18.0, TXT));
+        ui.label(t("Здесь будут лежать моды и настройки, нужно около 1 ГБ места.", 13.0, MUT));
+        ui.add_space(10.0);
+        egui::Frame::new().fill(CARD).corner_radius(egui::CornerRadius::same(8)).inner_margin(12).show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            wrap(ui, "Что будет установлено (около 700 МБ):\n\
+•  Виндикта: скин Makiatto, винтовка Izanagi's Burden, звуки выстрелов, ульты и перезарядки, варианты прицела\n\
+•  Моды героев: Хейза (Kafka), Венатор (Viscount Quinn), Виолет (Tiger Slide Brush)\n\
+•  Update Mixer SFX, розовая тема HUD, полоска HP, голосовые напоминания\n\
+•  Картинки и всё нужное для вкладок «Мои моды» и «Установленные»\n\
+В игру моды попадают позже, когда вы выберете нужные и нажмёте «Применить».", 13.0, TXT);
+        });
+        ui.add_space(12.0);
+        ui.horizontal(|ui| {
+            ui.add(egui::TextEdit::singleline(&mut self.path).desired_width(400.0).font(font(14.0)).margin(egui::Margin::symmetric(6, 6)));
+            if btn(ui, "Обзор…").clicked() {
+                if let Some(d) = rfd::FileDialog::new().set_title("Папка установки VASU+").pick_folder() {
+                    let d = d.to_string_lossy().into_owned();
+                    self.path = if d.ends_with("VASU+") { d } else { format!("{d}\\VASU+") };
+                }
+            }
+        });
+        ui.add_space(6.0);
+        ui.checkbox(&mut self.link, t("Создать ярлык VASU+ на рабочем столе", 14.0, TXT));
+        ui.label(t(self.err.clone(), 13.0, WARN));
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Min), |ui| {
+            if big_btn(ui, "Установить", ACC, ONACC).clicked() {
+                self.go(ui.ctx());
+            }
+        });
+    }
+}
+
+impl eframe::App for App {
+    fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
+        let ctx = &ui.ctx().clone();
+        if let Screen::Setup(s) = &mut self.0 {
+            let fin = s.done.lock().unwrap().take();
+            match fin {
+                Some(Ok(())) => {
+                    ctx.send_viewport_cmd(egui::ViewportCommand::InnerSize(egui::vec2(1100.0, 780.0)));
+                    ctx.send_viewport_cmd(egui::ViewportCommand::Decorations(false));
+                    ctx.send_viewport_cmd(egui::ViewportCommand::Resizable(true));
+                    ctx.send_viewport_cmd(egui::ViewportCommand::MinInnerSize(egui::vec2(980.0, 640.0)));
+                    self.0 = Screen::Main(Box::new(app::Main::new(ctx)));
+                }
+                Some(Err(e)) => {
+                    app::msg_err(&format!("Не удалось распаковать моды: {e}"));
+                    ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+                }
+                None => {
+                    egui::CentralPanel::default().frame(egui::Frame::new().fill(BG).inner_margin(20)).show(ui, |ui| s.ui(ui));
+                    return;
+                }
+            }
+        }
+        if let Screen::Main(m) = &mut self.0 {
+            m.update(ui);
+            if ctx.input(|i| i.viewport().close_requested()) {
+                m.save_sel();
+            }
+        }
+    }
+}
+
+fn main() -> eframe::Result {
+    engine::init_paths();
+    let (embedded, pointer, home) = engine::with(|p| (p.embedded, p.pointer.clone(), p.home.clone()));
+    let first = !Path::new(&pointer).is_file();
+    let mut setup = None;
+    if embedded && (first || !engine::lib_current()) {
+        setup = Some(Setup { path: home.replace('/', "\\"), link: true, err: String::new(), prog: None, done: Arc::new(Mutex::new(None)) });
+    }
+    let icon = image::open(format!("{}/logo.png", engine::lib())).ok().map(|i| {
+        let i = i.to_rgba8();
+        egui::IconData { width: i.width(), height: i.height(), rgba: i.into_raw() }
+    });
+    let mut vp = egui::ViewportBuilder::default().with_title("VASU+").with_active(true);
+    vp = if setup.is_some() { vp.with_inner_size([600.0, 470.0]).with_resizable(false) } else { vp.with_inner_size([1100.0, 780.0]).with_min_inner_size([980.0, 640.0]).with_decorations(false) };
+    if let Some(i) = icon {
+        vp = vp.with_icon(i);
+    }
+    let opts = eframe::NativeOptions { viewport: vp, centered: true, ..Default::default() };
+    eframe::run_native("VASU+", opts, Box::new(move |cc| {
+        egui_extras::install_image_loaders(&cc.egui_ctx);
+        setup_fonts(&cc.egui_ctx);
+        let screen = match setup {
+            Some(mut s) => {
+                if !first {
+                    // путь уже выбран раньше, моды устарели: сразу распаковываем
+                    s.start(&cc.egui_ctx);
+                }
+                Screen::Setup(s)
+            }
+            None => Screen::Main(Box::new(app::Main::new(&cc.egui_ctx))),
+        };
+        Ok(Box::new(App(screen)))
+    }))
+}

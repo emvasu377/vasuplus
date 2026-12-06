@@ -1,0 +1,630 @@
+//! Окно VASU+: шапка, боковая панель, вкладки и кнопка «Применить».
+use crate::engine::{self, Engine, Sel};
+use crate::ui::*;
+use crate::{audio, catalog, db, win};
+use egui::{Align, Color32, CornerRadius, Layout, Margin, Sense, TextureHandle, Ui, Vec2, ViewportCommand};
+use serde_json::{json, Value};
+use std::collections::HashMap;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::{channel, Receiver, Sender};
+use std::sync::Arc;
+
+pub const TABS: &[(&str, &str)] = &[("Оптимизация", "▦"), ("Мои моды", "★"), ("База модов", "⌕"), ("Установленные", "⬇"), ("Графика", "◐"), ("Журнал", "☰")];
+
+pub enum Msg {
+    Log(String),
+    Prog(String, f32),
+    Done(Result<Value, String>),
+    Ui(Box<dyn FnOnce(&mut Main) + Send>),
+}
+
+pub struct Tex {
+    pub side_logo: Option<TextureHandle>,
+    pub banner_logo: Option<TextureHandle>,
+    pub wordmark: Option<TextureHandle>,
+}
+
+/// Логотип без квадрата: малиновые линии сразу на цвете фона.
+fn blended(ctx: &egui::Context, size: u32, bg: Color32, strength: f32) -> Option<TextureHandle> {
+    let im = image::open(format!("{}/logo.png", engine::lib())).ok()?.to_rgb8();
+    let im = image::imageops::resize(&im, size, size, image::imageops::FilterType::Lanczos3);
+    let mut px = Vec::with_capacity((size * size * 4) as usize);
+    // логотип нарисован на чёрном: чёрное становится фоном окна, розовый остаётся своим (без перекраски)
+    for p in im.pixels() {
+        let a = p[0].max(p[1]).max(p[2]) as f32 / 255.0 * strength;
+        let mix = |c: u8, b: u8| (b as f32 * (1.0 - a) + c as f32 * strength).min(255.0) as u8;
+        px.extend([mix(p[0], bg.r()), mix(p[1], bg.g()), mix(p[2], bg.b()), 255]);
+    }
+    Some(ctx.load_texture(format!("logo{size}"), egui::ColorImage::from_rgba_unmultiplied([size as usize, size as usize], &px), egui::TextureOptions::LINEAR))
+}
+
+fn wordmark(ctx: &egui::Context) -> Option<TextureHandle> {
+    let im = image::open(format!("{}/wordmark.png", engine::lib())).ok()?.to_rgba8();
+    let h = 46u32;
+    let w = im.width() * h / im.height().max(1);
+    let im = image::imageops::resize(&im, w, h, image::imageops::FilterType::Lanczos3);
+    let mut px = Vec::new();
+    for p in im.pixels() {
+        let a = p[0] as f32 / 255.0;
+        let mix = |c: u8, b: u8| (b as f32 + (c as f32 - b as f32) * a) as u8;
+        px.extend([mix(ACC.r(), SIDE.r()), mix(ACC.g(), SIDE.g()), mix(ACC.b(), SIDE.b()), 255]);
+    }
+    Some(ctx.load_texture("wordmark", egui::ColorImage::from_rgba_unmultiplied([w as usize, h as usize], &px), egui::TextureOptions::LINEAR))
+}
+
+pub struct Main {
+    pub eng: Engine,
+    pub sel: Sel,
+    pub tab: usize,
+    pub busy: bool,
+    pub status: String,
+    pub prog: f32,
+    pub log: Vec<String>,
+    pub tx: Sender<Msg>,
+    rx: Receiver<Msg>,
+    pub running: Arc<AtomicBool>,
+    pub tex: Tex,
+    pub bufs: HashMap<String, String>,
+    pub db: db::Db,
+    pub mods_ver: u64,
+    pub conf: HashMap<String, Vec<(String, usize, bool)>>,
+    pub conf_ver: u64,
+    pub ctx: egui::Context,
+    asked: bool,
+}
+
+impl Main {
+    pub fn new(ctx: &egui::Context) -> Main {
+        let mut eng = Engine::new();
+        let mut sel = engine::default_sel();
+        let mut saved = eng.state.get("sel").and_then(Value::as_object).cloned().unwrap_or_default();
+        let uiver = eng.state.get("uiver").and_then(Value::as_i64);
+        if uiver != Some(3) {
+            if uiver != Some(2) {
+                saved.remove("voice.lead");
+            }
+            for k in ["opt.lowdetailmap", "gfx.shaderquality", "gfx.r_texture_stream_mip_bias"] {
+                saved.remove(k);
+            }
+            eng.state["uiver"] = 3.into();
+        }
+        let same = |a: &Value, b: &Value| match (a, b) {
+            (Value::Bool(_), Value::Bool(_)) | (Value::String(_), Value::String(_)) => true,
+            (Value::Number(x), Value::Number(y)) => x.is_f64() == y.is_f64(),
+            _ => false,
+        };
+        for (k, v) in saved {
+            if sel.get(&k).is_some_and(|d| same(d, &v)) {
+                sel.insert(k, v);
+            }
+        }
+        let (tx, rx) = channel();
+        let running = Arc::new(AtomicBool::new(false));
+        {
+            let running = running.clone();
+            let ctx = ctx.clone();
+            std::thread::spawn(move || loop {
+                let r = engine::game_running();
+                if running.swap(r, Ordering::Relaxed) != r {
+                    ctx.request_repaint();
+                }
+                std::thread::sleep(std::time::Duration::from_secs(5));
+            });
+        }
+        let tex = Tex { side_logo: blended(ctx, 176, SIDE, 1.0), banner_logo: blended(ctx, 128, BG, 0.5), wordmark: wordmark(ctx) };
+        let mut m = Main { eng, sel, tab: 0, busy: false, status: String::new(), prog: 0.0, log: vec![], tx, rx, running, tex, bufs: HashMap::new(),
+            db: db::Db::default(), mods_ver: 0, conf: HashMap::new(), conf_ver: u64::MAX, ctx: ctx.clone(), asked: false };
+        if let Ok(t) = std::env::var("MYLOCK_TAB") {
+            m.tab = TABS.iter().position(|x| x.0 == t).unwrap_or(0);
+        }
+        let mode = m.hud_detect();
+        m.sel.insert("hud.mode".into(), mode.into());
+        m
+    }
+
+    pub fn log(&self, s: impl Into<String>) {
+        let _ = self.tx.send(Msg::Log(s.into()));
+        self.ctx.request_repaint();
+    }
+
+    /// Выполнить f в окне (из любого потока).
+    pub fn post(tx: &Sender<Msg>, ctx: &egui::Context, f: impl FnOnce(&mut Main) + Send + 'static) {
+        let _ = tx.send(Msg::Ui(Box::new(f)));
+        ctx.request_repaint();
+    }
+
+    // ---- выбор ----
+    pub fn b(&self, k: &str) -> bool {
+        engine::b(&self.sel, k)
+    }
+    pub fn s(&self, k: &str) -> String {
+        engine::st(&self.sel, k).to_string()
+    }
+    pub fn f(&self, k: &str) -> f64 {
+        engine::f(&self.sel, k)
+    }
+    pub fn set(&mut self, k: &str, v: impl Into<Value>) {
+        self.sel.insert(k.into(), v.into());
+        self.changed(k);
+    }
+
+    fn hud_detect(&self) -> String {
+        if self.s("hud") == "off" {
+            return "off".into();
+        }
+        for m in catalog::HUD_MODES {
+            let (on, bar, hud) = catalog::hud_mode(m).unwrap();
+            if catalog::HUD_FEATS.iter().all(|(k, ..)| self.b(&format!("hud.{k}")) == on.contains(k)) && self.s("hud.barstyle") == bar && self.s("hud") == hud {
+                return m.to_string();
+            }
+        }
+        "custom".into()
+    }
+
+    pub fn changed(&mut self, key: &str) {
+        if key == "hud.mode" {
+            let m = self.s("hud.mode");
+            if m == "off" {
+                self.sel.insert("hud".into(), "off".into());
+            } else if let Some((on, bar, hud)) = catalog::hud_mode(&m) {
+                for (k, ..) in catalog::HUD_FEATS {
+                    self.sel.insert(format!("hud.{k}"), on.contains(k).into());
+                }
+                self.sel.insert("hud.barstyle".into(), bar.into());
+                self.sel.insert("hud".into(), hud.into());
+            }
+        } else if key == "hud" || key.starts_with("hud.") {
+            if key.starts_with("hud.") && self.s("hud") == "off" {
+                self.sel.insert("hud".into(), "cumulative".into());
+            }
+            let d = self.hud_detect();
+            self.sel.insert("hud.mode".into(), d.into());
+        }
+        if key == "gfx.preset" {
+            let n = self.s("gfx.preset");
+            if engine::PRESETS.iter().any(|p| p.0 == n) {
+                for (k, v) in engine::preset_values(&n) {
+                    self.sel.insert(format!("gfx.{k}"), v.into());
+                }
+            }
+        } else if key.starts_with("gfx.") && key != "gfx.scale" {
+            self.sel.insert("gfx.preset".into(), "Свои".into());
+        }
+        engine::derive(&mut self.sel);
+    }
+
+    pub fn cur_sel(&self) -> Sel {
+        let mut s = self.sel.clone();
+        let fov = (self.f("fov") * 100.0).round() / 100.0;
+        s.insert("fov".into(), json!(fov));
+        engine::derive(&mut s);
+        s
+    }
+
+    pub fn custom_sig(&self) -> Value {
+        json!([crate::mods::Store::signature(self.eng.items()), self.eng.autofix()])
+    }
+
+    pub fn mods_changed(&mut self) {
+        self.mods_ver += 1;
+        self.eng.save();
+    }
+
+    fn pending(&self) -> (String, Color32) {
+        if self.eng.game.is_none() {
+            return ("папка игры не найдена".into(), BAD);
+        }
+        let Some(applied) = self.eng.state.get("applied") else { return ("приложением ещё ничего не применялось".into(), WARN) };
+        if applied != &Value::Object(self.cur_sel()) || self.custom_sig() != self.eng.state.get("applied_custom").cloned().unwrap_or(Value::Null) {
+            return ("есть неприменённые изменения".into(), WARN);
+        }
+        ("Готово, можно запускать Deadlock".into(), GOOD)
+    }
+
+    // ---- общие части вкладок ----
+    pub fn sw(&mut self, ui: &mut Ui, key: &str) {
+        let mut v = self.b(key);
+        if switch(ui, &mut v) {
+            self.set(key, v);
+        }
+    }
+    pub fn seg_key(&mut self, ui: &mut Ui, key: &str, opts: &[(&str, &str)]) {
+        let mut v = self.s(key);
+        if seg(ui, &mut v, opts) {
+            self.set(key, v);
+        }
+    }
+    /// Число: поле ввода справа, левее степпер.
+    pub fn number(&mut self, ui: &mut Ui, key: &str, lo: f64, hi: f64, step: f64, int: bool, fmt: &dyn Fn(f64) -> String) {
+        let v = self.f(key);
+        let mut buf = self.bufs.remove(key).unwrap_or_default();
+        let a = num_entry(ui, &mut buf, v, lo, hi, int);
+        self.bufs.insert(key.into(), buf);
+        let b = stepper(ui, v, lo, hi, step, &fmt(v));
+        if let Some(x) = a.or(b) {
+            if int { self.set(key, x as i64) } else { self.set(key, x) }
+        }
+    }
+    pub fn master_btns(&mut self, ui: &mut Ui, keys: &[String]) {
+        ui.horizontal(|ui| {
+            ui.label(t("Всё сразу:", 13.0, MUT));
+            for (label, val) in [("включить все", true), ("выключить все", false)] {
+                if btn(ui, label).clicked() {
+                    for k in keys {
+                        self.sel.insert(k.clone(), val.into());
+                    }
+                    self.changed(&keys[0]);
+                }
+            }
+        });
+    }
+    pub fn banner(&self, ui: &mut Ui, title: &str, text: &str) {
+        ui.add_space(6.0);
+        let w = ui.available_width();
+        ui.horizontal(|ui| {
+            ui.vertical(|ui| {
+                ui.set_width(w - 150.0);
+                ui.add_space(20.0);
+                ui.label(tb(title, 28.0, TXT));
+                ui.add_space(4.0);
+                wrap(ui, text, 14.5, MUT);
+            });
+            if let Some(tx) = &self.tex.banner_logo {
+                ui.add(egui::Image::new(tx).fit_to_exact_size(Vec2::splat(128.0)));
+            }
+        });
+    }
+    /// Ряд кадров мода из lib/modimg/<prefix>_*.
+    pub fn shots(&self, ui: &mut Ui, prefix: &str) {
+        let d = format!("{}/modimg", engine::lib());
+        let mut imgs: Vec<String> = std::fs::read_dir(&d).map(|rd| rd.flatten().filter_map(|e| e.file_name().into_string().ok()).filter(|f| f.starts_with(&format!("{prefix}_"))).collect()).unwrap_or_default();
+        imgs.sort();
+        self.pictures(ui, imgs.iter().take(3).map(|f| format!("{d}/{f}")).collect());
+    }
+    pub fn pictures(&self, ui: &mut Ui, paths: Vec<String>) {
+        if paths.is_empty() {
+            return;
+        }
+        ui.add_space(8.0);
+        ui.horizontal_wrapped(|ui| {
+            for p in paths {
+                ui.add(egui::Image::new(format!("file:///{p}")).fit_to_exact_size(Vec2::new(210.0, 118.0)).corner_radius(12));
+            }
+        });
+    }
+    /// Кнопки прослушивания: (подпись, источник: lib-пак + путь или звук игры).
+    pub fn listen(&mut self, ui: &mut Ui, items: &[(&str, Option<&str>, String)]) {
+        ui.add_space(6.0);
+        ui.horizontal_wrapped(|ui| {
+            ui.label(t("Послушать:", 13.0, MUT));
+            for (label, pak, path) in items {
+                if btn(ui, &format!("▶ {label}")).clicked() {
+                    let (tx, ctx) = (self.tx.clone(), self.ctx.clone());
+                    let (pak, path, label, cit) = (pak.map(String::from), path.clone(), label.to_string(), self.eng.game.as_ref().map(|_| self.eng.citadel.clone()));
+                    std::thread::spawn(move || {
+                        let r = match &pak { Some(p) => audio::from_lib(p, &path), None => audio::from_game(cit.as_deref(), &path) }.and_then(|d| audio::play(&d));
+                        let msg = match r { Ok(()) => format!("играет: {label}"), Err(e) => format!("не удалось проиграть «{label}»: {e}") };
+                        let _ = tx.send(Msg::Log(msg));
+                        ctx.request_repaint();
+                    });
+                }
+            }
+            if btn(ui, "■").clicked() {
+                audio::stop();
+            }
+        });
+    }
+    pub fn gain_badges(o: &Value, choice: Option<&Value>) -> Vec<(String, &'static str)> {
+        let src = choice.unwrap_or(o);
+        let (a, l) = (engine::pct(src.get("avg").and_then(Value::as_str)), engine::pct(src.get("low").and_then(Value::as_str)));
+        let mut b = vec![];
+        if a != 0.0 || l != 0.0 {
+            for (x, n) in [(a, "среднее"), (l, "1% low")] {
+                b.push((if x != 0.0 { format!("{:+.1}% {n}", x * 100.0) } else { format!("±0% {n}") }, if x != 0.0 { "good" } else { "mut" }));
+            }
+        } else if let Some(e) = src.get("est_avg").and_then(Value::as_str) {
+            b.push((format!("≈ {:+.1}% оценка", engine::pct(Some(e)) * 100.0), "mut"));
+        }
+        if o.get("updated").and_then(|u| u.get("new")).and_then(Value::as_bool).unwrap_or(false) {
+            b.push(("НОВОЕ".into(), "acc"));
+        }
+        b
+    }
+
+    // ---- действия ----
+    pub fn apply(&mut self) {
+        if self.busy {
+            return;
+        }
+        if self.eng.game.is_none() {
+            msg_err("Папка Deadlock не найдена. Откройте «Журнал» → «Папка игры…».");
+            return;
+        }
+        self.busy = true;
+        self.status.clear();
+        let mut sel = self.cur_sel();
+        let mut eng = self.eng.clone();
+        let (tx, ctx) = (self.tx.clone(), self.ctx.clone());
+        std::thread::spawn(move || {
+            let log = |s: String| {
+                let _ = tx.send(Msg::Log(s));
+                ctx.request_repaint();
+            };
+            let prog = |m: &str, f: f64| {
+                let _ = tx.send(Msg::Prog(m.into(), f as f32));
+                ctx.request_repaint();
+            };
+            let ask = |q: &str| rfd::MessageDialog::new().set_title("VASU+").set_description(q).set_buttons(rfd::MessageButtons::YesNo).show() == rfd::MessageDialogResult::Yes;
+            let r = eng.apply(&mut sel, &log, &prog, &ask).map(|_| eng.state.clone());
+            let _ = tx.send(Msg::Done(r));
+            ctx.request_repaint();
+        });
+    }
+
+    fn poll(&mut self) {
+        while let Ok(m) = self.rx.try_recv() {
+            match m {
+                Msg::Log(s) => {
+                    self.status = s.clone();
+                    self.log.push(s);
+                }
+                Msg::Prog(s, f) => {
+                    self.status = s;
+                    self.prog = f;
+                }
+                Msg::Done(r) => {
+                    self.busy = false;
+                    self.prog = 0.0;
+                    match r {
+                        Ok(st) => {
+                            for k in ["owned", "first_run", "applied", "applied_custom", "sel"] {
+                                if let Some(v) = st.get(k) {
+                                    self.eng.state[k] = v.clone();
+                                }
+                            }
+                            self.eng.save();
+                            self.status.clear();
+                        }
+                        Err(e) => {
+                            self.log.push(format!("ОШИБКА: {e}"));
+                            msg_err(&e);
+                        }
+                    }
+                }
+                Msg::Ui(f) => f(self),
+            }
+        }
+    }
+
+    pub fn save_sel(&mut self) {
+        self.eng.state["sel"] = Value::Object(self.cur_sel());
+        self.eng.save();
+    }
+
+    // ---- окно ----
+    pub fn update(&mut self, root: &mut Ui) {
+        self.poll();
+        resize_edges(root.ctx());
+        if !self.asked {
+            // у другого человека игра может стоять где угодно: не нашли сами, спрашиваем один раз
+            self.asked = true;
+            if self.eng.game.is_none() {
+                msg_info("Не удалось найти папку Deadlock автоматически. Укажите её: обычно это ...\\steamapps\\common\\Deadlock.");
+                pick_game(self);
+            }
+        }
+        self.header(root);
+        egui::Panel::left("side").exact_size(190.0).resizable(false).frame(egui::Frame::new().fill(SIDE).inner_margin(Margin::symmetric(8, 6))).show(root, |ui| self.side(ui));
+        egui::CentralPanel::default().frame(egui::Frame::new().fill(BG).inner_margin(Margin { left: 18, right: 8, top: 0, bottom: 0 })).show(root, |ui| {
+            if self.tab == 5 {
+                crate::tabs::tab_log(self, ui);
+                return;
+            }
+            egui::ScrollArea::vertical().id_salt(self.tab).auto_shrink([false, false]).show(ui, |ui| {
+                ui.set_width(ui.available_width() - 10.0);
+                match self.tab {
+                    0 => crate::tabs::tab_packs(self, ui),
+                    1 => crate::tabs::tab_mine(self, ui),
+                    2 => db::tab_db(self, ui),
+                    3 => db::tab_installed(self, ui),
+                    _ => crate::tabs::tab_gfx(self, ui),
+                }
+                ui.add_space(20.0);
+            });
+        });
+    }
+
+    fn header(&mut self, root: &mut Ui) {
+        let ctx = root.ctx().clone();
+        egui::Panel::top("head").exact_size(95.0).frame(egui::Frame::new().fill(SIDE)).show(root, |ui| {
+            let rect = ui.max_rect();
+            // фон шапки: за него окно тянет сама Windows (как за обычный заголовок)
+            let bg = ui.interact(rect, ui.scope_id().with("drag"), Sense::click_and_drag());
+            if bg.drag_started() {
+                ctx.send_viewport_cmd(ViewportCommand::StartDrag);
+            }
+            if bg.double_clicked() {
+                let m = ctx.input(|i| i.viewport().maximized.unwrap_or(false));
+                ctx.send_viewport_cmd(ViewportCommand::Maximized(!m));
+            }
+            ui.horizontal(|ui| {
+                ui.add_space(14.0);
+                ui.vertical(|ui| {
+                    ui.add_space(12.0);
+                    match &self.tex.wordmark {
+                        Some(tx) => { ui.add(egui::Image::new(tx).sense(Sense::hover())); }
+                        None => { ui.label(tb("VASU+", 28.0, ACCT)); }
+                    }
+                    // путь игры: клик меняет папку (или указывает, если её не нашли)
+                    let (txt, c) = match &self.eng.game { Some(g) => (format!("{g}   ·   сменить папку"), MUT), None => ("папка игры не найдена — нажмите, чтобы указать".into(), WARN) };
+                    if ui.add(egui::Label::new(t(txt, 12.0, c)).sense(Sense::click())).on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
+                        pick_game(self);
+                    }
+                });
+                ui.with_layout(Layout::right_to_left(Align::Min), |ui| {
+                    ui.spacing_mut().item_spacing.x = 0.0;
+                    for (txt, hov, act) in [("✕", BAD, 2), ("▢", CARD2, 1), ("—", CARD2, 0)] {
+                        let (r, resp) = ui.allocate_exact_size(Vec2::new(46.0, 34.0), Sense::click());
+                        if resp.hovered() {
+                            ui.painter().rect_filled(r, 0.0, hov);
+                        }
+                        ui.painter().text(r.center(), egui::Align2::CENTER_CENTER, txt, font(16.0), TXT);
+                        if resp.clicked() {
+                            match act {
+                                2 => {
+                                    self.save_sel();
+                                    ctx.send_viewport_cmd(ViewportCommand::Close);
+                                }
+                                1 => {
+                                    let m = ctx.input(|i| i.viewport().maximized.unwrap_or(false));
+                                    ctx.send_viewport_cmd(ViewportCommand::Maximized(!m));
+                                }
+                                _ => ctx.send_viewport_cmd(ViewportCommand::Minimized(true)),
+                            }
+                        }
+                    }
+                });
+            });
+            // как в Python-версии: «Применить» справа, надпись о готовности слева от неё (точные места, без переносов)
+            let (label, fill, fg) = if self.busy { ("Идёт установка…", CARD2, MUT) } else { ("Применить", ACC, ONACC) };
+            let bw = ui.painter().layout_no_wrap(label.into(), bold(17.0), fg).size().x + 52.0;
+            let br = egui::Rect::from_min_size(egui::pos2(rect.right() - 138.0 - 20.0 - bw, rect.top() + 27.0), Vec2::new(bw, 41.0));
+            if ui.scope_builder(egui::UiBuilder::new().max_rect(br), |ui| big_btn(ui, label, fill, fg)).inner.clicked() {
+                self.apply();
+            }
+            let (p, c) = self.pending();
+            let g = ui.painter().layout_no_wrap(p, bold(19.0), c);
+            let at = egui::pos2(br.left() - 26.0 - g.size().x, br.center().y - g.size().y / 2.0);
+            ui.painter().galley(at, g, c);
+            if self.busy && self.prog > 0.0 {
+                let r = egui::Rect::from_min_size(egui::pos2(rect.left(), rect.bottom() - 3.0), Vec2::new(rect.width() * self.prog.min(1.0), 3.0));
+                ui.painter().rect_filled(r, 0.0, ACC);
+            }
+        });
+    }
+
+    fn side(&mut self, ui: &mut Ui) {
+        ui.add_space(4.0);
+        for (i, (name, ic)) in TABS.iter().enumerate() {
+            let on = self.tab == i;
+            let (r, resp) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 42.0), Sense::click());
+            if on || resp.hovered() {
+                ui.painter().rect_filled(r, CornerRadius::same(14), if on { CARD } else { hex(0x140e12) });
+            }
+            ui.painter().text(r.left_center() + Vec2::new(18.0, 0.0), egui::Align2::LEFT_CENTER, format!("{ic}   {name}"), font(16.0), if on { ACCT } else { MUT });
+            if resp.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
+                self.tab = i;
+            }
+            ui.add_space(2.0);
+        }
+        // «Сбросить» под «Журналом»: при наведении предупреждение, при нажатии подтверждение
+        let (r, resp) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 42.0), Sense::click());
+        if resp.hovered() {
+            ui.painter().rect_filled(r, CornerRadius::same(14), hex(0x2a1418));
+        }
+        ui.painter().text(r.left_center() + Vec2::new(18.0, 0.0), egui::Align2::LEFT_CENTER, "↺   Сбросить", font(16.0), if resp.hovered() { BAD } else { MUT });
+        let resp = resp.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_ui(|ui| {
+            ui.label(tb("⚠ Внимание", 14.0, WARN));
+            ui.label(t("Все настройки вернутся к изначальным.\nВаши текущие значения пропадут.\nУстановленные моды останутся.", 13.0, TXT));
+        });
+        if resp.clicked() && !self.busy
+            && msg_warn("Внимание! Все настройки вернутся к изначальным, ваши текущие значения пропадут.\n\nУстановленные моды останутся. Чтобы сброс попал в игру, потом нажмите «Применить».\n\nСбросить?")
+        {
+            self.sel = engine::default_sel();
+            self.bufs.clear();
+            let mode = self.hud_detect();
+            self.sel.insert("hud.mode".into(), mode.into());
+            self.save_sel();
+            self.log("настройки сброшены к изначальным; нажмите «Применить»");
+        }
+        ui.with_layout(Layout::bottom_up(Align::Center), |ui| {
+            // отступы и строки как в Python-версии (снизу вверх: логотип, прирост, подпись)
+            ui.spacing_mut().item_spacing.y = 0.0;
+            ui.add_space(12.0);
+            if let Some(tx) = &self.tex.side_logo {
+                ui.add(egui::Image::new(tx).fit_to_exact_size(Vec2::splat(176.0)));
+            }
+            ui.add_space(16.0);
+            let (a, l) = engine::estimate(&self.eng.pack, &self.cur_sel());
+            ui.add_sized(Vec2::new(170.0, 20.0), egui::Label::new(tb(format!("{:+.1}% 1% low", l * 100.0), 16.0, GOOD)));
+            ui.add_sized(Vec2::new(170.0, 20.0), egui::Label::new(tb(format!("{:+.1}% среднее", a * 100.0), 16.0, GOOD)));
+            ui.add_space(10.0);
+            ui.add_sized(Vec2::new(170.0, 15.0), egui::Label::new(t("по данным сайта", 12.0, MUT)));
+            ui.add_sized(Vec2::new(170.0, 15.0), egui::Label::new(t("Оценка прироста FPS", 12.0, MUT)));
+            let st = if self.running.load(Ordering::Relaxed) && !self.busy { "Deadlock запущен: закройте игру перед установкой".to_string() } else { self.status.clone() };
+            if !st.is_empty() {
+                ui.add_space(6.0);
+                wrap(ui, st, 12.0, MUT);
+            }
+        });
+    }
+}
+
+/// Окно без рамки Windows: тянем за края и углы сами (полоса 6 px), как у обычного окна.
+fn resize_edges(ctx: &egui::Context) {
+    use egui::{CursorIcon as C, ResizeDirection as D};
+    if ctx.input(|i| i.viewport().maximized.unwrap_or(false)) {
+        return;
+    }
+    let Some(p) = ctx.input(|i| i.pointer.hover_pos()) else { return };
+    let r = ctx.viewport_rect();
+    let e = 6.0;
+    let (l, rt, t, b) = (p.x < r.left() + e, p.x > r.right() - e, p.y < r.top() + e, p.y > r.bottom() - e);
+    let dir = match (l, rt, t, b) {
+        (true, _, true, _) => Some((D::NorthWest, C::ResizeNwSe)),
+        (_, true, _, true) => Some((D::SouthEast, C::ResizeNwSe)),
+        (_, true, true, _) => Some((D::NorthEast, C::ResizeNeSw)),
+        (true, _, _, true) => Some((D::SouthWest, C::ResizeNeSw)),
+        (true, ..) => Some((D::West, C::ResizeHorizontal)),
+        (_, true, ..) => Some((D::East, C::ResizeHorizontal)),
+        (_, _, true, _) => Some((D::North, C::ResizeVertical)),
+        (.., true) => Some((D::South, C::ResizeVertical)),
+        _ => None,
+    };
+    if let Some((d, c)) = dir {
+        ctx.set_cursor_icon(c);
+        if ctx.input(|i| i.pointer.primary_pressed()) {
+            ctx.send_viewport_cmd(ViewportCommand::BeginResize(d));
+        }
+    }
+}
+
+pub fn msg_err(text: &str) {
+    rfd::MessageDialog::new().set_title("VASU+").set_level(rfd::MessageLevel::Error).set_description(text).show();
+}
+pub fn msg_yes(text: &str) -> bool {
+    rfd::MessageDialog::new().set_title("VASU+").set_description(text).set_buttons(rfd::MessageButtons::YesNo).show() == rfd::MessageDialogResult::Yes
+}
+pub fn msg_warn(text: &str) -> bool {
+    rfd::MessageDialog::new().set_title("VASU+").set_level(rfd::MessageLevel::Warning).set_description(text).set_buttons(rfd::MessageButtons::YesNo).show() == rfd::MessageDialogResult::Yes
+}
+pub fn msg_info(text: &str) {
+    rfd::MessageDialog::new().set_title("VASU+").set_description(text).show();
+}
+
+/// Ярлык VASU+ на рабочем столе; ошибки не мешают установке.
+pub fn desktop_link() {
+    use std::os::windows::process::CommandExt;
+    let ps = "$d=[Environment]::GetFolderPath('Desktop');$s=(New-Object -ComObject WScript.Shell).CreateShortcut(\"$d\\VASU+.lnk\");$s.TargetPath=$env:VASU_EXE;$s.WorkingDirectory=Split-Path $env:VASU_EXE;$s.Save()";
+    let _ = std::process::Command::new("powershell").args(["-NoProfile", "-Command", ps]).env("VASU_EXE", engine::exe().replace('/', "\\")).creation_flags(0x08000000).status();
+}
+
+/// Выбор папки Deadlock вручную; подходит и сама папка игры, и папка Steam-библиотеки.
+pub fn pick_game(m: &mut Main) {
+    let Some(d) = rfd::FileDialog::new().set_title("Папка Deadlock (внутри steamapps/common)").pick_folder() else { return };
+    let d = [d.clone(), d.join("steamapps/common/Deadlock"), d.join("common/Deadlock"), d.join("Deadlock")].into_iter().find(|p| p.join("game/citadel/gameinfo.gi").is_file());
+    let Some(d) = d else {
+        msg_err("Это не папка Deadlock: внутри нет game/citadel/gameinfo.gi.");
+        return;
+    };
+    let g = d.to_string_lossy().replace('\\', "/");
+    let steam = g.rsplitn(4, '/').nth(3).map(String::from);
+    m.eng.set_game(Some(g), steam);
+    m.eng.seed_mods();
+    m.mods_changed();
+}
+
+pub fn open_dir(p: &str) {
+    let _ = std::fs::create_dir_all(p);
+    win::open(&p.replace('/', "\\"));
+}

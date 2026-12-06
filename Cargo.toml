@@ -1,0 +1,31 @@
+[package]
+name = "vasu"
+version = "1.0.0"
+edition = "2021"
+description = "VASU+: установка оптимизаций и модов Deadlock"
+
+[[bin]]
+name = "vasu"
+path = "src/main.rs"
+
+[dependencies]
+eframe = { version = "0.38", default-features = false, features = ["glow", "default_fonts"] }
+egui = "0.38"
+egui_extras ={ version = "0.38", features = ["image", "file"] }
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "webp", "gif"] }
+ureq = { version = "3", features = ["json"] }
+rfd = "0.18"
+zip = { version = "9", default-features = false, features = ["deflate", "lzma"] }
+regex = "1"
+crc32fast = "1"
+serde_json = { version = "1", features = ["preserve_order"] }
+rand = "0.9"
+flate2 = "1"
+
+[build-dependencies]
+winresource = "0.1"
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+strip = true
