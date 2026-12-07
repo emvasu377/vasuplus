@@ -130,7 +130,7 @@ impl eframe::App for App {
                     self.0 = Screen::Main(Box::new(app::Main::new(ctx)));
                 }
                 Some(Err(e)) => {
-                    app::msg_err(&format!("Не удалось распаковать моды: {e}"));
+                    app::sys_err(&format!("Не удалось распаковать моды: {e}"));
                     ctx.send_viewport_cmd(egui::ViewportCommand::Close);
                 }
                 None => {

@@ -1,5 +1,5 @@
 //! Вкладки «Оптимизация», «Мои моды», «Графика» и «Журнал».
-use crate::app::{msg_err, msg_yes, open_dir, Main, Msg};
+use crate::app::{open_dir, Main, Msg};
 use crate::engine::{self, arr, vs};
 use crate::ui::*;
 use crate::catalog;
@@ -19,6 +19,8 @@ impl Main {
                     self.sw(ui, k);
                     ui.add_space(12.0);
                 }
+            } else if key.is_some_and(|k| !self.b(k)) {
+                ui.label(tb("Выключено", 12.0, MUT));
             }
             f(self, ui, right);
         });
@@ -55,27 +57,39 @@ impl Main {
         ui.horizontal_wrapped(|ui| {
             for (k, label, fp) in shots {
                 let on = *k == cur;
-                let r = egui::Frame::new().stroke(Stroke::new(2.0, if on { ACC } else { CARD })).corner_radius(CornerRadius::same(12)).inner_margin(2).show(ui, |ui| {
-                    ui.allocate_ui_with_layout(Vec2::new(216.0, 0.0), Layout::top_down(Align::Center), |ui| {
-                        ui.add(egui::Image::new(format!("file:///{fp}")).fit_to_exact_size(Vec2::new(216.0, 122.0)).corner_radius(12));
-                        ui.label(t(*label, 12.0, MUT));
-                    });
-                }).response.interact(Sense::click()).on_hover_cursor(egui::CursorIcon::PointingHand);
-                if r.clicked() {
-                    out = Some(k.to_string());
-                }
+                // кнопка вне карточки: клик по всей карточке иначе перехватывает её нажатие
+                ui.allocate_ui_with_layout(Vec2::new(328.0, 240.0), Layout::top_down(Align::Center), |ui| {
+                    let r = egui::Frame::new().stroke(Stroke::new(2.0, if on { ACC } else { CARD })).corner_radius(CornerRadius::same(12)).inner_margin(2).show(ui, |ui| {
+                        ui.allocate_ui_with_layout(Vec2::new(320.0, 0.0), Layout::top_down(Align::Center), |ui| {
+                            ui.add(egui::Image::new(format!("file:///{fp}")).fit_to_exact_size(Vec2::new(320.0, 180.0)).corner_radius(12));
+                            ui.label(t(*label, 12.0, MUT));
+                        });
+                    }).response.interact(Sense::click()).on_hover_cursor(egui::CursorIcon::PointingHand);
+                    if r.clicked() {
+                        out = Some(k.to_string());
+                    }
+                    if btn(ui, "🔍 Открыть").clicked() {
+                        zoom(ui.ctx(), &fp);
+                    }
+                });
             }
         });
         out
     }
 
+    /// Быстрые значения отдельным рядом, подписи кнопок не переносятся.
     fn quick(&mut self, ui: &mut Ui, vals: &[f64], key: &str, std_key: &str) {
-        for v in vals {
-            if btn(ui, &format!("{v:.2}")).clicked() {
-                self.sel.insert(std_key.into(), false.into());
-                self.set(key, *v);
+        ui.add_space(4.0);
+        ui.horizontal(|ui| {
+            ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Extend);
+            ui.label(t("Быстро:", 13.0, MUT));
+            for v in vals {
+                if btn(ui, &format!("{v:.2}")).clicked() {
+                    self.sel.insert(std_key.into(), false.into());
+                    self.set(key, *v);
+                }
             }
-        }
+        });
     }
 }
 
@@ -100,7 +114,7 @@ pub fn tab_packs(m: &mut Main, ui: &mut Ui) {
     });
     let cur = m.s("hud");
     let ch = arr(&hud, "choice").iter().find(|c| vs(c, "id") == cur || vs(c, "id") == "cumulative").cloned();
-    m.seg_card(ui, Card::new("Числа урона", "Суммой: одна накопленная цифра на цель. Скрыты: цифр нет, меньше отрисовки. Обычные: как в игре.").indent(24.0)
+    m.seg_card(ui, Card::new("Числа урона", "Цифры урона, который наносите вы. «Скрыты» убирает их полностью (режим HUD «Минимум» выбирает это сам). «Суммой»: вместо цифры на каждое попадание одна растущая на цель, поэтому цифр меньше. «Обычные»: как в игре. Урон по вам этот пункт не меняет: метки, откуда по вам стреляют, уменьшает группа движка «Кэш интерфейса».").indent(24.0)
         .badges(Main::gain_badges(&hud, ch.as_ref())), "hud", &[("cumulative", "Суммой"), ("hidden", "Скрыты"), ("vanilla", "Обычные")]);
     for (k, _, title, desc, _) in catalog::HUD_FEATS {
         let key = format!("hud.{k}");
@@ -110,6 +124,20 @@ pub fn tab_packs(m: &mut Main, ui: &mut Ui) {
             }
         });
     }
+    m.card(ui, Card::new("Белая вспышка врага при попадании", "Модель врага вспыхивает белым от пуль, хедшотов и спирита. В самой игре такого нет: это даёт встроенный мод VASU+ Glow. Включите его, чтобы вспышка появилась; выключите, чтобы убрать (вместе с ним уйдёт и розово-фиолетовая обводка). В игру попадает после «Применить».").indent(24.0), None, |m, ui, r| {
+        if !r {
+            return;
+        }
+        let glow = |e: &serde_json::Value| crate::mods::s(e, "name") == "VASU+ Glow";
+        let mut on = m.eng.items().iter().any(|e| glow(e) && crate::mods::enabled(e));
+        if switch(ui, &mut on) {
+            for e in m.eng.items_mut().iter_mut().filter(|e| glow(e)) {
+                e["enabled"] = on.into();
+            }
+            m.mods_changed();
+        }
+        ui.add_space(12.0);
+    });
     wrap(ui, catalog::HUD_NOTE, 12.0, MUT);
     // --- движок ---
     m.card(ui, Card::new(vs(&gi, "title"), "Основные настройки движка CompLock. Ставятся всегда; внизу их можно разобрать по группам.").badges(Main::gain_badges(&gi, None)), None, |_, _, _| {});
@@ -128,8 +156,8 @@ pub fn tab_packs(m: &mut Main, ui: &mut Ui) {
             if m.b("fov.auto") {
                 ui.label(t("используется стандарт игры (значение не записывается)", 13.0, WARN));
             }
-            m.quick(ui, &[1.78, 2.15, 2.40, 2.60], "fov", "fov.auto");
         });
+        m.quick(ui, &[1.78, 2.15, 2.40, 2.60], "fov", "fov.auto");
     });
     // --- исправления движка ---
     heading(ui, "Исправления движка", "Меньше работы на кадр. Картинка почти не меняется. Каждый пункт можно выключить отдельно.");
@@ -143,7 +171,27 @@ pub fn tab_packs(m: &mut Main, ui: &mut Ui) {
 Новые звуки по-прежнему стартуют мгновенно.\nАвтор: HoppCX").badges(Main::gain_badges(&find(opt, "soundcap"), None)), Some("opt.soundcap"), |_, _, _| {});
     for (gid, _, title, text) in catalog::ENG_GROUPS {
         let n = eg.get(*gid).map_or(0, |v| v.len());
-        m.card(ui, Card::new(title, text).badges(vec![(format!("{n} парам."), "mut")]), Some(&format!("eng.{gid}")), |_, _, _| {});
+        m.card(ui, Card::new(title, text).badges(vec![(format!("{n} парам."), "mut")]), Some(&format!("eng.{gid}")), |m, ui, right| {
+            if right || *gid != "view" {
+                return;
+            }
+            ui.add_space(8.0);
+            ui.horizontal_wrapped(|ui| {
+                ui.label(t("Дальность прорисовки:", 13.0, TXT));
+                for d in [4500.0, 7000.0] {
+                    let on = m.f("view.dist") == d;
+                    if pill_btn(ui, &format!("{d:.0}"), if on { ACC } else { CARD2 }, if on { ONACC } else { TXT }, 13.0, Vec2::new(10.0, 4.0)).clicked() {
+                        m.set("view.dist", d as i64);
+                    }
+                }
+                ui.label(t("вручную:", 13.0, MUT));
+                m.number(ui, "view.dist", 2000.0, 20000.0, 500.0, true, &|v| format!("{v:.0}"));
+            });
+            ui.add_space(4.0);
+            ui.add(egui::Label::new(t("Больше значение: дальние здания и герои видны дальше, но в кадр попадает больше объектов, \
+и FPS может немного упасть (заметнее на слабой видеокарте). Меньше значение: дальнее обрезается, FPS чуть выше. \
+В игре без модов: 4500 для размера карты и 6000 для дальности.", 12.0, MUT)).wrap());
+        });
     }
     // --- эффекты и карта ---
     heading(ui, "Эффекты и карта", "Меньше отрисовки. Внешний вид меняется.");
@@ -198,14 +246,14 @@ pub fn tab_packs(m: &mut Main, ui: &mut Ui) {
             return;
         }
         ui.add_space(8.0);
-        egui::Grid::new("cloth").spacing(Vec2::splat(4.0)).show(ui, |ui| {
+        egui::Grid::new("cloth").spacing(Vec2::splat(6.0)).show(ui, |ui| {
             for (i, (h, name)) in catalog::HEROES.iter().enumerate() {
                 let k = format!("cloth.{h}");
                 let mut v = m.b(&k);
-                if chip(ui, name, &mut v, 130.0) {
+                if cloth_tile(ui, catalog::hero_icon(h), name, &mut v) {
                     m.set(&k, v);
                 }
-                if i % 4 == 3 {
+                if i % 3 == 2 {
                     ui.end_row();
                 }
             }
@@ -220,8 +268,34 @@ jcStani: лёгкие полоски без скриптов, синие у со
 
 const HPBAR: &[(&str, &str)] = &[("std", "Стандартная"), ("rect", "Прямоугольная"), ("jc", "jcStani")];
 
+/// Плитка героя: значок, имя, тумблер «ткань убрана».
+fn cloth_tile(ui: &mut Ui, icon: i64, name: &str, on: &mut bool) -> bool {
+    let (r, resp) = ui.allocate_exact_size(Vec2::new(210.0, 44.0), egui::Sense::click());
+    let resp = resp.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text(tr(if *on { "Ткань убрана. Нажмите, чтобы вернуть как в игре." } else { "Ткань как в игре. Нажмите, чтобы убрать." }));
+    let ch = resp.clicked();
+    if ch {
+        *on = !*on;
+    }
+    let k = ui.ctx().animate_bool_with_time(resp.id, *on, 0.12);
+    let p = ui.painter();
+    p.rect_filled(r, egui::CornerRadius::same(12), CARD2);
+    let img = egui::Rect::from_center_size(egui::pos2(r.left() + 26.0, r.center().y), Vec2::splat(34.0));
+    egui::Image::new(format!("file:///{}/heroes/{icon}.png", engine::lib())).paint_at(ui, img);
+    let p = ui.painter();
+    p.text(egui::pos2(r.left() + 50.0, r.center().y - 8.0), egui::Align2::LEFT_CENTER, name, bold(13.0), TXT);
+    p.text(egui::pos2(r.left() + 50.0, r.center().y + 9.0), egui::Align2::LEFT_CENTER, tr(if *on { "убрана" } else { "выключено" }), font(11.0), if *on { ACCT } else { MUT });
+    let sw = egui::Rect::from_center_size(egui::pos2(r.right() - 30.0, r.center().y), Vec2::new(42.0, 22.0));
+    p.rect_filled(sw, egui::CornerRadius::same(11), Color32::from_rgb(0x3d, 0x31, 0x38).lerp_to_gamma(ACC, k));
+    p.circle_filled(egui::pos2(egui::lerp(sw.left() + 11.0..=sw.right() - 11.0, k), sw.center().y), 8.0, Color32::WHITE);
+    ch
+}
+
 pub fn tab_mine(m: &mut Main, ui: &mut Ui) {
-    m.banner(ui, "Мои моды", "Всё, что сделано руками: скин и звуки Виндикты, розовая тема HUD, полоска HP, голосовые напоминания. Выбранное ставится кнопкой «Применить».");
+    m.banner(ui, "Мои моды", "Всё, что сделано руками: скин и звуки Виндикты, розовая тема HUD, голосовые напоминания. Ниже все скачанные и добавленные моды.");
+    crate::db::my_tiles(m, ui);
+}
+
+pub fn vin_cards(m: &mut Main, ui: &mut Ui) {
     let s = "sounds/weapons/hornet/";
     let fire = format!("{s}vindicta_wpn_fire_main_01.vsnd_c");
     heading(ui, "Виндикта", "Только один вариант за раз: файл pak11");
@@ -262,7 +336,7 @@ pub fn tab_mine(m: &mut Main, ui: &mut Ui) {
     });
     m.card(ui, Card::new("Кратность прицела", "Пока вы целитесь, приложение сужает угол обзора до этого числа, и картинка приближается. Чем число МЕНЬШЕ, тем ближе цель: \
 1.15 очень близко, 1.35 мой вариант, 1.55 мягкое приближение. Как в игре: зум не меняется, остаётся ваш «Угол обзора». \
-Если ваш обычный угол уже меньше этого числа, зум не включается.").indent(28.0), None, |m, ui, r| {
+Если ваш обычный угол уже меньше этого числа, зум не включается. Из-за этого сильнее растягивается картинка и стандартный прицел ульты: чем больше разница между «Углом обзора» и этим числом, тем сильнее растяжение.").indent(28.0), None, |m, ui, r| {
         if r {
             m.number(ui, "vin.zoom", 1.0, 3.0, 0.05, false, &|v| format!("{v:.2}"));
             return;
@@ -271,8 +345,8 @@ pub fn tab_mine(m: &mut Main, ui: &mut Ui) {
         ui.horizontal_wrapped(|ui| {
             m.sw(ui, "vin.zoom.std");
             ui.label(t("  Не менять зум, как в игре", 13.0, TXT));
-            m.quick(ui, &[1.15, 1.35, 1.55, 1.78], "vin.zoom", "vin.zoom.std");
         });
+        m.quick(ui, &[1.15, 1.35, 1.55, 1.78], "vin.zoom", "vin.zoom.std");
         let cur = if m.b("vin.zoom.std") { "std".to_string() } else { format!("{:03}", (m.f("vin.zoom") * 100.0).round() as i64) };
         if let Some(k) = m.preview(ui, &[("std", "Как в игре"), ("155", "1.55: между"), ("135", "1.35: у меня")], &cur, "zoom_") {
             m.sel.insert("vin.zoom.std".into(), (k == "std").into());
@@ -282,22 +356,15 @@ pub fn tab_mine(m: &mut Main, ui: &mut Ui) {
             m.changed("vin.zoom");
         }
     });
-    heading(ui, "Моды героев", "Чужие моды с GameBanana, вложенные в приложение: включите нужные и нажмите «Применить»");
-    m.card(ui, Card::new("Хейза: скин", "Kafka as Haze (Honkai Star Rail), автор Mitzubishii: модель, портреты, иконки способностей. Файл pak16."), Some("mod.haze"),
-        |m, ui, r| if !r { m.shots(ui, "hz") });
-    m.card(ui, Card::new("Хейза: озвучка", "Реплики Хейзы голосом Kafka (больше 600 звуков). Работает отдельно от скина. Файл pak17."), Some("mod.haze.voice"), |m, ui, r| if !r {
-        let it: Vec<(&str, Option<&str>, String)> = [("Злость", "angry_01"), ("Осторожно", "be_careful_01"), ("Чудом выжил", "close_call_01"), ("Тревога", "concerned_01")]
-            .iter().map(|(n, k)| (*n, Some("haze_voice.vpk"), format!("sounds/vo/haze/haze_{k}.vsnd_c"))).collect();
-        m.listen(ui, &it);
-    });
-    m.card(ui, Card::new("Венатор: скин", "Viscount Quinn, Vampire Venator: модель, эффекты способностей, портреты. Файл pak18."), Some("mod.venator"),
-        |m, ui, r| if !r { m.shots(ui, "vn") });
-    m.card(ui, Card::new("Виолет: мод", "Tiger over Violet Slide Brush: тигр вместо кисти в скольжении Виолет, эффекты кисти. Файл pak19."), Some("mod.violet"),
-        |m, ui, r| if !r { m.shots(ui, "vt") });
+}
+
+pub fn theme_cards(m: &mut Main, ui: &mut Ui) {
     heading(ui, "HUD", "Поверх HUD++ из CompLock");
     m.simple(ui, Card::new("Розовая тема", "Крупные патроны, дуги стамины и круги способностей в мягкой розовой гамме. Заменяет несколько файлов стилей HUD (5 штук), \
 работает вместе с HUD++ и без него."), "theme");
-    m.seg_card(ui, Card::new("Полоска здоровья", "Тот же выбор, что во вкладке «Оптимизация»: стандартная, моя прямоугольная (ровная полоса над героями, pak14) или jcStani."), "hpbar", HPBAR);
+}
+
+pub fn voice_cards(m: &mut Main, ui: &mut Ui) {
     heading(ui, "Голосовые напоминания", "Озвучка Deadlock for Dummies: встроена в HUD++ (pak01) и звуки в pak15");
     if m.s("hud") == "off" && m.b("voice") {
         ui.label(t("озвучка таймеров встраивается в HUD++, без него она не поставится", 13.0, WARN));
@@ -374,22 +441,8 @@ pub fn tab_log(m: &mut Main, ui: &mut Ui) {
         if btn(ui, "Папка игры…").clicked() {
             crate::app::pick_game(m);
         }
-        if btn(ui, "Убрать всё, что поставило приложение").clicked()
-            && msg_yes("Убрать все паки и моды, которые поставило приложение, и вернуть gameinfo.gi? Чужие моды не трогаются.")
-        {
-            let tx = m.tx.clone();
-            let log = move |s: String| {
-                let _ = tx.send(Msg::Log(s));
-            };
-            match m.eng.remove_all(&log) {
-                Ok(()) => {
-                    if let Some(o) = m.eng.state.as_object_mut() {
-                        o.remove("applied");
-                    }
-                    m.eng.save();
-                }
-                Err(e) => msg_err(&e),
-            }
+        if btn(ui, "Убрать всё, что поставило приложение").clicked() {
+            crate::app::ask("Убрать всё?", "Убрать все паки и моды, которые поставило приложение, и вернуть gameinfo.gi? Чужие моды не трогаются.", crate::app::Act::RemoveAll);
         }
     });
     ui.add_space(8.0);

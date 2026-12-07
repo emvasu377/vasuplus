@@ -145,7 +145,7 @@ pub const HERO_MODS: &[(&str, i64, &str, &str)] = &[
 ];
 
 const GLOW_CV: &[(&str, &str)] = &[
-    ("citadel_player_outline_fade_range_max", "2000"), ("r_citadel_selection_outline2_offset", "0.5"), ("r_citadel_selection_outline2_width", "4"),
+    ("citadel_player_outline_fade_range_max", "2000"), ("r_citadel_selection_outline2_offset", "0.5"), ("r_citadel_selection_outline2_width", "16"),
     ("r_citadel_selection_outline2_alpha", "255"), ("citadel_damage_offscreen_indicator_disabled", "false"), ("citadel_trooper_glow_disabled", "1"),
     ("citadel_boss_glow_disabled", "1"), ("citadel_player_glow_disabled", "0"),
 ];
@@ -155,14 +155,7 @@ const SEEDS: &[(&str, &str, &str, &str, &str, &str, bool)] = &[
 ваших матчей (ID аккаунтов и ники) в свою базу: отключается в его настройках (Tab, правый клик по портрету, Settings, Share my matches).", "ot", "", false),
     ("hp_colors", "hp_colors.vpk", "Health Color (поддержка дальтонизма)", "Цвета полосок здоровья и цветовые режимы для дальтоников; настройки и пресеты в меню Esc, сохраняются на ПК. \
 HP Colors v3.7.2, автор оригинала на GameBanana. Пересекается с HUD++ (меню Esc и верхняя панель): включайте автофикс.", "hp", "", false),
-    ("glow_normal", "glow_normal.vpk", "Better Glow: стандартные цвета", "Яркая цветная обводка врагов, лагерей и своей команды. Включайте один из трёх вариантов: \
-при включении в gameinfo.gi добавляются параметры обводки.", "glow", "glow", true),
-    ("glow_yellow", "glow_yellow.vpk", "Better Glow: жёлтый", "Тот же мод с жёлто-оранжевой обводкой.", "glow", "glow", true),
-    ("glow_purple", "glow_purple.vpk", "Better Glow: фиолетовый", "Тот же мод с фиолетовой обводкой.", "glow", "glow", true),
-    ("makiatto", "makiatto.vpk", "Makiatto over Vindicta", "Скин Виндикты: Makiatto (Girls' Frontline 2), автор trashbaby334. Модель, портреты и иконки. \
-Не включайте вместе с модами Виндикты из вкладки «Виндикта»: оба меняют одну модель.", "mk", "", false),
-    ("izanagi", "izanagi_burden.vpk", "Vindicta's Burden: винтовка Izanagi's Burden", "Винтовка Izanagi's Burden для Виндикты и её звуки выстрела ульты, прицеливания и перезарядки. \
-Автор Anastatic. Подойдёт к скину Makiatto; одновременно с модами из вкладки «Виндикта» не включайте.", "iz", "", false),
+    ("vasu_glow", "glow_yellow.vpk", "VASU+ Glow", "Яркая розово-фиолетовая обводка врагов; модель врага вспыхивает при попадании и в голову, и в тело. Основан на Better Glow.", "glow", "", true),
     ("mixer", "mixer_sfx.vpk", "Update Mixer SFX Deadlock", "Обновлённый микшер звука: громкость и баланс эффектов, шагов, урона и реплик. Автор Mafrazx. \
 Русский перевод меню микшера пока не сделан.", "mx", "", false),
 ];
@@ -255,11 +248,33 @@ pub fn preset_values(name: &str) -> BTreeMap<String, String> {
     base
 }
 
+/// Дальность прорисовки из выбора: 7000 по умолчанию, вручную 2000–20000.
+pub fn view_dist(sel: &Sel) -> i64 {
+    sel.get("view.dist").and_then(Value::as_f64).map_or(7000, |v| (v as i64).clamp(2000, 20000))
+}
+
+/// Всё выключено: для «Сбросить». Флаги «оставить как в игре» включены, выборы стоят на варианте игры.
+pub fn off_sel() -> Sel {
+    let mut s = default_sel();
+    for v in s.values_mut() {
+        if v.is_boolean() {
+            *v = false.into();
+        }
+    }
+    for k in ["fov.auto", "keep.rugs", "keep.tex", "vin.zoom.std"] {
+        s.insert(k.into(), true.into());
+    }
+    for (k, v) in [("hud", "off"), ("hud.mode", "off"), ("vin", "off"), ("hpbar", "std")] {
+        s.insert(k.into(), v.into());
+    }
+    s
+}
+
 pub fn default_sel() -> Sel {
     let mut s: Sel = serde_json::from_value(json!({"hud": "hidden", "hud.mode": "min", "fov": 2.40, "fov.auto": false, "particles": "reduced", "theme": true,
         "hpbar": "rect", "vin": "burden", "vin.skin": "makiatto", "vin.fire": "izanagi", "vin.reload": true, "vin.ult": true, "vin.scope": "cross",
         "vin.zoom": 1.35, "vin.zoom.std": false, "mod.haze": false, "mod.haze.voice": false, "mod.venator": false, "mod.violet": false,
-        "voice": true, "voice.lead": 20, "gfx.scale": 100, "gfx.preset": "Минимум, но не плоско", "phys.props": true, "keep.rugs": true, "keep.tex": true})).unwrap();
+        "voice": true, "voice.lead": 20, "gfx.scale": 100, "gfx.preset": "Минимум, но не плоско", "phys.props": true, "keep.rugs": true, "keep.tex": true, "view.dist": 7000})).unwrap();
     for o in ["soundcap", "brighterlighting", "ragdolls", "ticklines"] {
         s.insert(format!("opt.{o}"), true.into());
     }
@@ -393,6 +408,12 @@ pub fn gameinfo_cvars(pack: &Value, sel: &Sel, custom: &[Value]) -> Vec<(String,
         let on = bd(sel, &format!("eng.{gid}"), true);
         for (k, v) in vals {
             set(&mut cv, k, if on { Some(v.clone()) } else { None });
+        }
+    }
+    if bd(sel, "eng.view", true) {
+        let d = view_dist(sel).to_string();
+        for k in ["r_farz", "r_mapextents", "citadel_camera_see_distance_max"] {
+            set(&mut cv, k, Some(d.clone()));
         }
     }
     if bd(sel, "keep.tex", true) {
@@ -649,6 +670,24 @@ impl Engine {
         };
         let mut seeded: Vec<String> = self.state.get("seeded").and_then(|v| serde_json::from_value(v.clone()).ok()).unwrap_or_default();
         let (addons, owned) = (self.addons.clone(), self.owned());
+        // три «Better Glow» слились в один VASU+ Glow: жёлтый переименовываем, остальные убираем
+        let old: Vec<(String, String, bool)> = self.items().iter().filter(|e| mods::s(e, "name").starts_with("Better Glow:"))
+            .map(|e| (mods::s(e, "id").to_string(), mods::s(e, "name").to_string(), mods::enabled(e))).collect();
+        let on = old.iter().any(|x| x.2);
+        for (id, name, _) in &old {
+            if name == "Better Glow: жёлтый" {
+                let note = SEEDS.iter().find(|s| s.0 == "vasu_glow").map(|s| s.3).unwrap_or_default();
+                if let Some(e) = self.items_mut().iter_mut().find(|e| mods::s(e, "id") == id) {
+                    e["name"] = "VASU+ Glow".into();
+                    e["note"] = note.into();
+                    e["enabled"] = on.into();
+                    e.as_object_mut().map(|o| o.remove("group"));
+                    seeded.push("vasu_glow".into());
+                }
+            } else {
+                self.store().remove(self.items_mut(), id);
+            }
+        }
         for (key, file, name, note, img, group, glow) in SEEDS {
             let src = format!("{lib}/{file}");
             if seeded.iter().any(|s| s == key) || !Path::new(&src).is_file() {
@@ -668,6 +707,19 @@ impl Engine {
                     *x = e;
                 }
                 seeded.push(key.to_string());
+            }
+        }
+        // встроенный Glow обновляется вместе с приложением; stamp заставляет «Применить» переписать пак
+        let src = format!("{lib}/glow_yellow.vpk");
+        if let Ok(data) = fs::read(&src) {
+            let stamp = Value::from(crc32fast::hash(&data));
+            let dir = self.store().dir.clone();
+            for e in self.items_mut().iter_mut().filter(|e| mods::s(e, "name") == "VASU+ Glow") {
+                if e["stamp"] != stamp && fs::write(format!("{dir}/{}", mods::s(e, "file")), &data).is_ok() {
+                    e["stamp"] = stamp.clone();
+                    e["note"] = SEEDS.iter().find(|s| s.0 == "vasu_glow").map(|s| s.3).unwrap_or_default().into();
+                    e["cvars"] = Value::Object(GLOW_CV.iter().map(|(k, v)| (k.to_string(), Value::from(*v))).collect());
+                }
             }
         }
         for (_, _, name, _, img, ..) in SEEDS {
@@ -794,7 +846,7 @@ impl Engine {
         if hudfile.is_some() || theme {
             let want = if hudfile.is_some() { Self::hud_want(sel) } else { vec![] };
             let crc = hudfile.map(|h| self.part0(h)["crc"].to_string()).unwrap_or_default();
-            let key = format!("hud|{}|{crc}|{theme}|{voice}|{:?}|{lead}|{:?}|{}", hudfile.unwrap_or("None"), if voice { trig.clone() } else { vec![] }, want,
+            let key = format!("hud2|{}|{crc}|{theme}|{voice}|{:?}|{lead}|{:?}|{}", hudfile.unwrap_or("None"), if voice { trig.clone() } else { vec![] }, want,
                               self.libsig(&["theme_pink.vpk", "voice_hud.vpk"]));
             let lib = lib.clone();
             let trig = trig.clone();
@@ -814,6 +866,11 @@ impl Engine {
                     let d = v.get(k).ok_or("нет скрипта озвучки")?.clone();
                     v.insert(k.into(), voice_script(&d, &trig, lead)?);
                     files.extend(v);
+                }
+                let k = "panorama/styles/hudpp_menu.vcss_c";
+                if let Some(d) = files.get(k) {
+                    let d = menu_patch(d)?;
+                    files.insert(k.into(), d);
                 }
                 vpk::write(dst, &files)
             }), if hudfile.is_some() { "HUD++ и тема".into() } else { "розовая тема".into() }));
@@ -1142,6 +1199,21 @@ fn zoom_patch(data: &[u8], zoom: Option<f64>) -> R<Vec<u8>> {
     })
 }
 
+/// Строки COMPLOCK и Sound Mixer удлиняют нижний блок меню паузы: поднимаем крупные кнопки над ним.
+fn menu_patch(data: &[u8]) -> R<Vec<u8>> {
+    const CSS: &str = "\n#changehero { margin-bottom: 350px; }\n#HudppPlay { margin-bottom: 350px; }\n.CanChangeHero #HudppPlay { margin-bottom: 420px; }\n";
+    let mut bl = vres::blocks(data);
+    let d = &mut bl.iter_mut().find(|(k, _)| k == "DATA").ok_or("в стиле меню нет блока DATA")?.1;
+    // DATA стиля: crc32 текста, u16 число картинок (здесь 0), текст
+    if d.len() < 6 || d[4..6] != [0, 0] {
+        return Err("неожиданный заголовок стиля меню".into());
+    }
+    d.extend_from_slice(CSS.as_bytes());
+    let crc = crc32fast::hash(&d[6..]);
+    d[..4].copy_from_slice(&crc.to_le_bytes());
+    Ok(vres::container(data, &bl))
+}
+
 fn hud_patch(data: &[u8], want: &[(String, bool)]) -> R<Vec<u8>> {
     vres::edit_data(data, |src| {
         let m = Regex::new(r"(?s)var DEFAULTS = \{(.*?)\};").unwrap().captures(&src).ok_or("в скрипте HUD++ не нашёлся список DEFAULTS")?.get(1).unwrap();
@@ -1172,6 +1244,13 @@ fn voice_script(data: &[u8], trig: &[(i64, bool)], lead: i64) -> R<Vec<u8>> {
 #[cfg(test)]
 mod t {
     use super::*;
+    #[test]
+    fn menu_patch_updates_crc() {
+        let src = vres::container(&[0u8; 16], &[("DATA".into(), b"\0\0\0\0\0\0a{}".to_vec())]);
+        let d = vres::blocks(&menu_patch(&src).unwrap()).remove(0).1;
+        assert_eq!(d[..4], crc32fast::hash(&d[6..]).to_le_bytes());
+        assert!(d.ends_with(b"margin-bottom: 420px; }\n"));
+    }
     #[test]
     fn text() {
         assert_eq!(pct(Some("7.9%")), 0.079);

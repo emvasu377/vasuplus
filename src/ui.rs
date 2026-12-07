@@ -10,8 +10,8 @@ pub const SIDE: Color32 = hex(0x08050a);
 pub const CARD: Color32 = hex(0x1c1619);
 pub const CARD2: Color32 = hex(0x2c2228);
 pub const LINE: Color32 = hex(0x3b2d36);
-pub const ACC: Color32 = hex(0xfb0d91);
-pub const ACCT: Color32 = hex(0xff5cb8);
+pub const ACC: Color32 = hex(0xb23d7c);
+pub const ACCT: Color32 = hex(0xdf7fb3);
 pub const TXT: Color32 = hex(0xf5eaef);
 pub const MUT: Color32 = hex(0xb093a2);
 pub const GOOD: Color32 = hex(0x62e3a6);
@@ -27,6 +27,8 @@ pub fn bold(size: f32) -> FontId {
 }
 pub use crate::i18n::tr;
 pub fn t(s: impl Into<String>, size: f32, c: Color32) -> RichText {
+    // мелкий обычный текст читался плохо
+    let size = if size < 15.0 { size + 2.5 } else { size };
     RichText::new(tr(&s.into())).font(font(size)).color(c)
 }
 pub fn tb(s: impl Into<String>, size: f32, c: Color32) -> RichText {
@@ -105,8 +107,15 @@ pub fn big_btn(ui: &mut Ui, text: &str, fill: Color32, fg: Color32) -> egui::Res
 
 /// Переключатель как в Python-версии: малиновая капсула с белым кружком.
 pub fn switch(ui: &mut Ui, on: &mut bool) -> bool {
+    switch_hint(ui, on, "")
+}
+/// Переключатель с подсказкой при наведении (пустая строка: без подсказки).
+pub fn switch_hint(ui: &mut Ui, on: &mut bool, hint: &str) -> bool {
     let (rect, r) = ui.allocate_exact_size(Vec2::new(46.0, 26.0), Sense::click());
-    let r = r.on_hover_cursor(egui::CursorIcon::PointingHand);
+    let mut r = r.on_hover_cursor(egui::CursorIcon::PointingHand);
+    if !hint.is_empty() {
+        r = r.on_hover_text(tr(hint));
+    }
     let mut changed = false;
     if r.clicked() {
         *on = !*on;
@@ -287,4 +296,28 @@ pub fn num_entry(ui: &mut Ui, buf: &mut String, v: f64, lo: f64, hi: f64, int: b
 
 pub fn wrap(ui: &mut Ui, text: impl Into<String>, size: f32, c: Color32) {
     ui.add(egui::Label::new(t(text, size, c)).wrap());
+}
+
+/// Кадр во весь экран приложения: открывается щелчком, закрывается щелчком или Esc.
+pub fn zoom(ctx: &egui::Context, path: &str) {
+    ctx.data_mut(|d| d.insert_temp(egui::Id::new("vasu_zoom"), path.to_string()));
+}
+
+pub fn shot(ui: &mut egui::Ui, path: &str, size: egui::Vec2) {
+    let img = egui::Image::new(format!("file:///{path}")).fit_to_exact_size(size).corner_radius(12).sense(egui::Sense::click());
+    if ui.add(img).on_hover_cursor(egui::CursorIcon::ZoomIn).clicked() {
+        zoom(ui.ctx(), path);
+    }
+}
+
+pub fn zoom_view(ctx: &egui::Context) {
+    let id = egui::Id::new("vasu_zoom");
+    let Some(path) = ctx.data(|d| d.get_temp::<String>(id)) else { return };
+    let max = ctx.content_rect().size() * 0.94;
+    let r = egui::Modal::new(egui::Id::new("vasu_zoom_modal")).backdrop_color(egui::Color32::from_black_alpha(220)).frame(egui::Frame::new()).show(ctx, |ui| {
+        ui.add(egui::Image::new(format!("file:///{path}")).fit_to_exact_size(max).sense(egui::Sense::click())).clicked()
+    });
+    if r.inner || r.should_close() {
+        ctx.data_mut(|d| d.remove::<String>(id));
+    }
 }

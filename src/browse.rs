@@ -113,3 +113,93 @@ pub fn files(kind: &str, rid: i64) -> R<Vec<(String, u64, String)>> {
 pub fn download(url: &str, dst: &str, prog: &mut dyn FnMut(u64, u64)) -> R<()> {
     fs::write(dst, http_bytes(url, 600, prog)?).map_err(|e| e.to_string())
 }
+
+/// Профиль мода целиком: описание, автор, счётчики, картинки, файлы.
+pub fn profile(kind: &str, rid: i64) -> R<Value> {
+    // удачный ответ остаётся на диске: описание видно и когда сайт отказывает
+    let dir = format!("{}/gbcache", crate::engine::data());
+    let file = format!("{dir}/{kind}{rid}.json");
+    let r = api(&format!("{kind}/{rid}/ProfilePage"), &[]);
+    match &r {
+        Ok(v) => {
+            let _ = std::fs::create_dir_all(&dir);
+            let _ = std::fs::write(&file, v.to_string());
+        }
+        Err(_) => {
+            if let Some(v) = std::fs::read(&file).ok().and_then(|d| serde_json::from_slice(&d).ok()) {
+                return Ok(v);
+            }
+        }
+    }
+    r
+}
+
+/// HTML описания в простой текст: переносы и пункты списков остаются, теги убираются.
+pub fn plain(html: &str) -> String {
+    let re = |p: &str| regex::Regex::new(p).unwrap();
+    let s = html.replace(['\r', '\n'], " ");
+    let s = re(r"(?i)<li[^>]*>").replace_all(&s, "\n• ");
+    let s = re(r"(?i)<h[1-6][^>]*>").replace_all(&s, "\n\n# ");
+    let s = re(r"(?i)<(br|/p|/div|/h[1-6]|/ul|/ol|/tr)[^>]*>").replace_all(&s, "\n");
+    let s = re(r"<[^>]*>").replace_all(&s, "");
+    let s = s.replace("&nbsp;", " ").replace("&lt;", "<").replace("&gt;", ">").replace("&quot;", "\"").replace("&#039;", "'").replace("&amp;", "&");
+    let s = re(r"[ \t\x{a0}]+").replace_all(&s, " ");
+    let s = re(r"\n ").replace_all(&s, "\n");
+    re(r"\n{3,}").replace_all(&s, "\n\n").trim().to_string()
+}
+
+/// Метка строки («# » заголовок, «• » пункт) отдельно от текста.
+pub fn mark(line: &str) -> (&str, &str) {
+    for m in ["# ", "• "] {
+        if let Some(rest) = line.strip_prefix(m) {
+            return (m, rest);
+        }
+    }
+    ("", line)
+}
+
+/// Перевод на русский через открытый адрес Google Translate; уходит только текст описания мода.
+pub fn to_russian(text: &str) -> R<String> {
+    let mut parts: Vec<Vec<&str>> = vec![vec![]];
+    let mut len = 0;
+    for line in text.lines() {
+        if len + line.len() > 3000 && len > 0 {
+            parts.push(vec![]);
+            len = 0;
+        }
+        len += line.len() + 1;
+        parts.last_mut().unwrap().push(line);
+    }
+    let agent: ureq::Agent = ureq::Agent::config_builder().timeout_global(Some(std::time::Duration::from_secs(20))).build().into();
+    let mut out = vec![];
+    for lines in parts {
+        let bare = lines.iter().map(|l| mark(l).1).collect::<Vec<_>>().join("\n");
+        let v: Value = agent.post("https://translate.googleapis.com/translate_a/single?client=gtx&sl=auto&tl=ru&dt=t")
+            .send_form([("q", bare.as_str())]).map_err(|e| e.to_string())?
+            .body_mut().read_json().map_err(|e| e.to_string())?;
+        let ru: String = v[0].as_array().ok_or("пустой ответ")?.iter().filter_map(|x| x[0].as_str()).collect();
+        let ru_lines: Vec<&str> = ru.split('\n').collect();
+        // строк столько же: возвращаем метки на место
+        if ru_lines.len() == lines.len() {
+            out.extend(lines.iter().zip(ru_lines).map(|(l, r)| format!("{}{}", mark(l).0, r.trim())));
+        } else {
+            out.push(ru);
+        }
+    }
+    Ok(out.join("\n"))
+}
+
+#[cfg(test)]
+mod t {
+    /// нужна сеть: cargo test -- --ignored translate
+    #[test]
+    #[ignore]
+    fn translate() {
+        let r = super::to_russian("# Installation\n• Download the file\n\nEnjoy the mod").unwrap();
+        assert!(r.starts_with("# ") && r.lines().count() == 4 && r.contains("• "), "{r}");
+    }
+    #[test]
+    fn plain() {
+        assert_eq!(super::plain("<p>Hi &amp; <b>bye</b></p><ul><li>one</li><li>two</li></ul><br><br><br>end"), "Hi & bye\n\n• one\n• two\n\nend");
+    }
+}

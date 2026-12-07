@@ -9,7 +9,9 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{channel, Receiver, Sender};
 use std::sync::Arc;
 
-pub const TABS: &[(&str, &str)] = &[("Оптимизация", "▦"), ("Мои моды", "★"), ("База модов", "⌕"), ("Установленные", "⬇"), ("Графика", "◐"), ("Журнал", "☰")];
+const RESET_HINT: &str = "Всё, что поставило приложение, уберётся из игры, gameinfo.gi вернётся к состоянию до приложения.\nВсе пункты и все моды выключатся. Чужие файлы в addons не трогаются.\nИгра должна быть закрыта.";
+const SW_HINT:&str = "Включено: после «Применить» этот пункт запишется в игру.\nВыключено: пункт не ставится, в игре остаётся как без VASU+.";
+pub const TABS:&[(&str, &str)] = &[("Оптимизация", "▦"), ("Мои моды", "★"), ("Моды", "⌕"), ("Графика", "◐"), ("Журнал", "☰")];
 
 pub enum Msg {
     Log(String),
@@ -71,6 +73,8 @@ pub struct Main {
     pub conf_ver: u64,
     pub ctx: egui::Context,
     asked: bool,
+    /// открытое окно мода: own:vin, item:<id>, grp:<группа>
+    pub detail: Option<String>,
     /// (версия, ссылка на релиз), если на GitHub вышла новее
     update: Option<(String, String)>,
 }
@@ -78,7 +82,28 @@ pub struct Main {
 impl Main {
     pub fn new(ctx: &egui::Context) -> Main {
         let mut eng = Engine::new();
+        // включённый мод с выключенными частями ничего не ставит в игру (баг переключения вариантов Better Glow): включаем части обратно
+        for o in eng.items_mut() {
+            let has = |o: &Value, k: &str| o["counts"][k].as_i64().unwrap_or(0) > 0;
+            if crate::mods::enabled(o) && crate::mods::PARTS.iter().all(|(k, _)| !has(o, k) || !o["parts"][*k].as_bool().unwrap_or(true)) {
+                for (k, _) in crate::mods::PARTS {
+                    if has(o, k) {
+                        o["parts"][*k] = true.into();
+                    }
+                }
+            }
+        }
         let mut sel = engine::default_sel();
+        // новая установка: моды (Виндикта, тема, голос, HUD, полоска HP) не отмечены, их включают вручную
+        if eng.state.get("sel").is_none() && eng.state.get("applied").is_none() {
+            let off = engine::off_sel();
+            for (k, v) in sel.iter_mut() {
+                if k.starts_with("hud") || ["vin", "theme", "voice", "hpbar"].contains(&k.as_str()) {
+                    *v = off[k.as_str()].clone();
+                }
+            }
+            engine::derive(&mut sel);
+        }
         let mut saved = eng.state.get("sel").and_then(Value::as_object).cloned().unwrap_or_default();
         let uiver = eng.state.get("uiver").and_then(Value::as_i64);
         if uiver != Some(3) {
@@ -115,7 +140,7 @@ impl Main {
         }
         let tex = Tex { side_logo: blended(ctx, 176, SIDE, 1.0), banner_logo: blended(ctx, 128, BG, 0.5), wordmark: wordmark(ctx) };
         let mut m = Main { eng, sel, tab: 0, busy: false, status: String::new(), prog: 0.0, log: vec![], tx, rx, running, tex, bufs: HashMap::new(),
-            db: db::Db::default(), mods_ver: 0, conf: HashMap::new(), conf_ver: u64::MAX, ctx: ctx.clone(), asked: false, update: None };
+            db: db::Db::default(), mods_ver: 0, conf: HashMap::new(), conf_ver: u64::MAX, ctx: ctx.clone(), asked: false, detail: None, update: None };
         {
             let (tx, ctx) = (m.tx.clone(), ctx.clone());
             std::thread::spawn(move || {
@@ -129,6 +154,11 @@ impl Main {
         }
         let mode = m.hud_detect();
         m.sel.insert("hud.mode".into(), mode.into());
+        // чужие паки в addons сразу становятся модами приложения (в песочнице разработки не трогаем)
+        // и только после первого «Применить»: сам запуск программы в папке игры ничего не трогает
+        if std::env::var("MYLOCK_DATA").is_err() && m.eng.state.get("applied").is_some() {
+            db::adopt_foreign(&mut m);
+        }
         m
     }
 
@@ -231,10 +261,35 @@ impl Main {
         ("Готово, можно запускать Deadlock".into(), GOOD)
     }
 
+    /// «Сбросить»: убрать из игры всё поставленное приложением, выключить все пункты и моды.
+    fn reset_all(&mut self) {
+        let tx = self.tx.clone();
+        let log = move |s: String| {
+            let _ = tx.send(Msg::Log(s));
+        };
+        if let Err(e) = self.eng.remove_all(&log) {
+            msg_err(&e);
+            return;
+        }
+        for o in self.eng.items_mut() {
+            o["enabled"] = false.into();
+        }
+        self.sel = engine::off_sel();
+        self.bufs.clear();
+        // в игре уже ничего нет: считаем выключенное состояние применённым
+        self.eng.state["applied"] = Value::Object(self.cur_sel());
+        self.eng.state["applied_custom"] = self.custom_sig();
+        self.save_sel();
+        self.log("сброс: всё выключено и убрано из игры");
+    }
+
     // ---- общие части вкладок ----
+    pub fn game_on(&self) -> bool {
+        self.running.load(Ordering::Relaxed)
+    }
     pub fn sw(&mut self, ui: &mut Ui, key: &str) {
         let mut v = self.b(key);
-        if switch(ui, &mut v) {
+        if switch_hint(ui, &mut v, SW_HINT) {
             self.set(key, v);
         }
     }
@@ -298,7 +353,7 @@ impl Main {
         ui.add_space(8.0);
         ui.horizontal_wrapped(|ui| {
             for p in paths {
-                ui.add(egui::Image::new(format!("file:///{p}")).fit_to_exact_size(Vec2::new(210.0, 118.0)).corner_radius(12));
+                shot(ui, &p, Vec2::new(360.0, 203.0));
             }
         });
     }
@@ -342,8 +397,48 @@ impl Main {
     }
 
     // ---- действия ----
+    /// Моды применяются сразу, как только их включили. Пункты «Оптимизации» остаются как были применены: им нужно общее «Применить».
+    pub fn apply_mods(&mut self) {
+        self.mods_changed();
+        if self.game_on() {
+            msg_info("Игра запущена: изменение мода сохранено, но в игру попадёт после её закрытия и кнопки «Применить».");
+            return;
+        }
+        let sel = match self.eng.state.get("applied") {
+            Some(Value::Object(o)) => o.clone(),
+            _ => engine::off_sel(),
+        };
+        self.apply_sel(sel);
+    }
+
+    /// Свои моды (Виндикта, тема, голос) применяются сразу; остальные пункты остаются как были применены.
+    pub fn apply_builtin(&mut self) {
+        if self.game_on() {
+            msg_info("Игра запущена: выбор сохранён, но в игру попадёт после её закрытия и кнопки «Применить».");
+            return;
+        }
+        let cur = self.cur_sel();
+        let mut sel = match self.eng.state.get("applied") {
+            Some(Value::Object(o)) => o.clone(),
+            _ => engine::off_sel(),
+        };
+        for (k, v) in cur {
+            if k.starts_with("vin") || k.starts_with("theme") || k.starts_with("voice") || k.starts_with("mod.") {
+                sel.insert(k, v);
+            }
+        }
+        engine::derive(&mut sel);
+        self.apply_sel(sel);
+    }
+
     pub fn apply(&mut self) {
-        if self.busy {
+        let sel = self.cur_sel();
+        self.apply_sel(sel);
+    }
+
+    fn apply_sel(&mut self, mut sel: Sel) {
+        // при запущенной игре рядом с кнопкой и так горит плитка «Игра запущена»
+        if self.busy || self.game_on() {
             return;
         }
         if self.eng.game.is_none() {
@@ -352,7 +447,6 @@ impl Main {
         }
         self.busy = true;
         self.status.clear();
-        let mut sel = self.cur_sel();
         let mut eng = self.eng.clone();
         let (tx, ctx) = (self.tx.clone(), self.ctx.clone());
         std::thread::spawn(move || {
@@ -387,11 +481,12 @@ impl Main {
                     self.prog = 0.0;
                     match r {
                         Ok(st) => {
-                            for k in ["owned", "first_run", "applied", "applied_custom", "sel"] {
+                            for k in ["owned", "first_run", "applied", "applied_custom"] {
                                 if let Some(v) = st.get(k) {
                                     self.eng.state[k] = v.clone();
                                 }
                             }
+                            self.eng.state["sel"] = Value::Object(self.cur_sel());
                             self.eng.save();
                             self.status.clear();
                         }
@@ -423,11 +518,26 @@ impl Main {
                 pick_game(self);
             }
         }
+        self.dialog(&root.ctx().clone());
+        zoom_view(&root.ctx().clone());
+        // открытый Modal накрывает шапку: окно всё равно тянем за верхнюю полосу
+        let ctx = root.ctx().clone();
+        if ctx.memory(|m| m.top_modal_layer().is_some()) && ctx.input(|i| i.pointer.is_decidedly_dragging() && i.pointer.press_origin().is_some_and(|p| p.y < 80.0)) {
+            ctx.send_viewport_cmd(egui::ViewportCommand::StartDrag);
+        }
         self.header(root);
         egui::Panel::left("side").exact_size(190.0).resizable(false).frame(egui::Frame::new().fill(SIDE).inner_margin(Margin::symmetric(8, 6))).show(root, |ui| self.side(ui));
         egui::CentralPanel::default().frame(egui::Frame::new().fill(BG).inner_margin(Margin { left: 18, right: 8, top: 0, bottom: 0 })).show(root, |ui| {
-            if self.tab == 5 {
+            if self.tab == 4 {
                 crate::tabs::tab_log(self, ui);
+                return;
+            }
+            if self.db.page_open(self.tab) {
+                db::page_view(self, ui);
+                return;
+            }
+            if self.tab == 1 && self.detail.is_some() {
+                db::detail_view(self, ui);
                 return;
             }
             egui::ScrollArea::vertical().id_salt(self.tab).auto_shrink([false, false]).show(ui, |ui| {
@@ -436,7 +546,6 @@ impl Main {
                     0 => crate::tabs::tab_packs(self, ui),
                     1 => crate::tabs::tab_mine(self, ui),
                     2 => db::tab_db(self, ui),
-                    3 => db::tab_installed(self, ui),
                     _ => crate::tabs::tab_gfx(self, ui),
                 }
                 ui.add_space(20.0);
@@ -510,17 +619,41 @@ impl Main {
                     }
                 });
             });
-            // как в Python-версии: «Применить» справа, надпись о готовности слева от неё (точные места, без переносов)
-            let (label, fill, fg) = if self.busy { ("Идёт установка…", CARD2, MUT) } else { ("Применить", ACC, ONACC) };
-            let bw = ui.painter().layout_no_wrap(tr(label), bold(17.0), fg).size().x + 52.0;
-            let br = egui::Rect::from_min_size(egui::pos2(rect.right() - 138.0 - 20.0 - bw, rect.top() + 27.0), Vec2::new(bw, 41.0));
-            if ui.scope_builder(egui::UiBuilder::new().max_rect(br), |ui| big_btn(ui, label, fill, fg)).inner.clicked() {
+            // как в Deadlock Mod Manager: компактные плашки в одной строке с кнопками окна, слева от «—»
+            let strip = egui::Rect::from_min_max(egui::pos2(rect.left() + 330.0, rect.top()), egui::pos2(rect.right() - 138.0 - 14.0, rect.top() + 34.0));
+            let (busy, on) = (self.busy, self.game_on());
+            let (p, pc) = self.pending();
+            let ready = p.starts_with("Готово") && !busy && !on;
+            let (mut apply, mut go) = (false, false);
+            ui.scope_builder(egui::UiBuilder::new().max_rect(strip).layout(Layout::right_to_left(Align::Center)), |ui| {
+                ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Extend);
+                ui.spacing_mut().item_spacing.x = 8.0;
+                // цветной текст шрифтом VASU+ на тёмной подложке того же оттенка
+                let chip = |ui: &mut Ui, text: &str, fg: Color32, bg: Color32| {
+                    ui.scope(|ui| {
+                        ui.spacing_mut().button_padding = Vec2::new(14.0, 5.0);
+                        ui.add(egui::Button::new(tb(text, 14.0, fg)).fill(bg).stroke(egui::Stroke::NONE).corner_radius(CornerRadius::same(10)))
+                    }).inner.on_hover_cursor(egui::CursorIcon::PointingHand)
+                };
+                let (label, fg, bg) = if busy { ("Идёт установка…", MUT, CARD2) } else { ("Применить", ACCT, hex(0x2b1824)) };
+                apply = chip(ui, label, fg, if busy { bg } else { Color32::TRANSPARENT }).clicked() && !busy;
+                if on && !busy {
+                    chip(ui, "● Игра запущена", WARN, hex(0x2b2314));
+                } else if ready {
+                    go = chip(ui, "▶ Запустить Deadlock", GOOD, Color32::TRANSPARENT).clicked();
+                }
+                if !busy && !on {
+                    ui.add_space(6.0);
+                    ui.label(t(if ready { "Готово" } else { &p }, 12.0, if ready { GOOD } else { pc }));
+                }
+            });
+            if apply {
                 self.apply();
             }
-            let (p, c) = self.pending();
-            let g = ui.painter().layout_no_wrap(tr(&p), bold(19.0), c);
-            let at = egui::pos2(br.left() - 26.0 - g.size().x, br.center().y - g.size().y / 2.0);
-            ui.painter().galley(at, g, c);
+            if go {
+                use std::os::windows::process::CommandExt;
+                let _ = std::process::Command::new("cmd").args(["/C", "start", "", "steam://rungameid/1422450"]).creation_flags(0x08000000).spawn();
+            }
             if self.busy && self.prog > 0.0 {
                 let r = egui::Rect::from_min_size(egui::pos2(rect.left(), rect.bottom() - 3.0), Vec2::new(rect.width() * self.prog.min(1.0), 3.0));
                 ui.painter().rect_filled(r, 0.0, ACC);
@@ -550,17 +683,14 @@ impl Main {
         ui.painter().text(r.left_center() + Vec2::new(18.0, 0.0), egui::Align2::LEFT_CENTER, tr("↺   Сбросить"), font(16.0), if resp.hovered() { BAD } else { MUT });
         let resp = resp.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_ui(|ui| {
             ui.label(tb("⚠ Внимание", 14.0, WARN));
-            ui.label(t("Все настройки вернутся к изначальным.\nВаши текущие значения пропадут.\nУстановленные моды останутся.", 13.0, TXT));
+            ui.label(t(RESET_HINT, 13.0, TXT));
         });
-        if resp.clicked() && !self.busy
-            && msg_warn("Внимание! Все настройки вернутся к изначальным, ваши текущие значения пропадут.\n\nУстановленные моды останутся. Чтобы сброс попал в игру, потом нажмите «Применить».\n\nСбросить?")
-        {
-            self.sel = engine::default_sel();
-            self.bufs.clear();
-            let mode = self.hud_detect();
-            self.sel.insert("hud.mode".into(), mode.into());
-            self.save_sel();
-            self.log("настройки сброшены к изначальным; нажмите «Применить»");
+        if resp.clicked() && !self.busy {
+            if self.game_on() {
+                msg_err("Deadlock запущен. Закройте игру и нажмите «Сбросить» снова.");
+            } else {
+                ask("Сбросить всё?", RESET_HINT, Act::Reset);
+            }
         }
         ui.with_layout(Layout::bottom_up(Align::Center), |ui| {
             // отступы и строки как в Python-версии (снизу вверх: логотип, прирост, подпись)
@@ -614,17 +744,83 @@ fn resize_edges(ctx: &egui::Context) {
     }
 }
 
-pub fn msg_err(text: &str) {
+/// Действие, которое ждёт «Да» в окне подтверждения.
+#[derive(Clone, Copy)]
+pub enum Act {
+    Reset,
+    RemoveAll,
+}
+/// Окно внутри приложения: (заголовок, текст, действие; None — просто «Понятно»).
+static DLG: std::sync::Mutex<Option<(String, String, Option<Act>)>> = std::sync::Mutex::new(None);
+
+/// Системное окно: только для экрана установки, где окна приложения ещё нет.
+pub fn sys_err(text: &str) {
     rfd::MessageDialog::new().set_title("VASU+").set_level(rfd::MessageLevel::Error).set_description(tr(text)).show();
 }
-pub fn msg_yes(text: &str) -> bool {
-    rfd::MessageDialog::new().set_title("VASU+").set_description(tr(text)).set_buttons(rfd::MessageButtons::YesNo).show() == rfd::MessageDialogResult::Yes
-}
-pub fn msg_warn(text: &str) -> bool {
-    rfd::MessageDialog::new().set_title("VASU+").set_level(rfd::MessageLevel::Warning).set_description(tr(text)).set_buttons(rfd::MessageButtons::YesNo).show() == rfd::MessageDialogResult::Yes
+pub fn msg_err(text: &str) {
+    *DLG.lock().unwrap() = Some(("Ошибка".into(), text.into(), None));
 }
 pub fn msg_info(text: &str) {
-    rfd::MessageDialog::new().set_title("VASU+").set_description(tr(text)).show();
+    *DLG.lock().unwrap() = Some(("VASU+".into(), text.into(), None));
+}
+pub fn ask(title: &str, text: &str, act: Act) {
+    *DLG.lock().unwrap() = Some((title.into(), text.into(), Some(act)));
+}
+
+impl Main {
+    /// Затемнение и карточка по центру в стиле приложения.
+    fn dialog(&mut self, ctx: &egui::Context) {
+        let Some((title, text, act)) = DLG.lock().unwrap().clone() else { return };
+        let mut close = false;
+        let mut run = None;
+        egui::Modal::new(egui::Id::new("vasu_dlg"))
+            .backdrop_color(Color32::from_black_alpha(170))
+            .frame(egui::Frame::new().fill(CARD).stroke(egui::Stroke::new(1.0, ACC)).corner_radius(CornerRadius::same(16)).inner_margin(22))
+            .show(ctx, |ui| {
+                ui.set_width(440.0);
+                ui.label(tb(&title, 18.0, if act.is_some() { WARN } else { ACCT }));
+                ui.add_space(10.0);
+                ui.add(egui::Label::new(t(&text, 14.0, TXT)).wrap());
+                ui.add_space(18.0);
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    if let Some(a) = act {
+                        if pill_btn(ui, "Отмена", CARD2, TXT, 15.0, Vec2::new(18.0, 7.0)).clicked() {
+                            close = true;
+                        }
+                        ui.add_space(6.0);
+                        if pill_btn(ui, "Да", ACC, ONACC, 15.0, Vec2::new(22.0, 7.0)).clicked() {
+                            run = Some(a);
+                        }
+                    } else if pill_btn(ui, "Понятно", ACC, ONACC, 15.0, Vec2::new(18.0, 7.0)).clicked() {
+                        close = true;
+                    }
+                });
+            });
+        if close || run.is_some() || ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
+            *DLG.lock().unwrap() = None;
+        }
+        match run {
+            Some(Act::Reset) => self.reset_all(),
+            Some(Act::RemoveAll) => self.remove_all(),
+            None => {}
+        }
+    }
+
+    pub fn remove_all(&mut self) {
+        let tx = self.tx.clone();
+        let log = move |s: String| {
+            let _ = tx.send(Msg::Log(s));
+        };
+        match self.eng.remove_all(&log) {
+            Ok(()) => {
+                if let Some(o) = self.eng.state.as_object_mut() {
+                    o.remove("applied");
+                }
+                self.eng.save();
+            }
+            Err(e) => msg_err(&e),
+        }
+    }
 }
 
 /// «RU · EN»: выбранный язык розовый, клик по другому переключает и запоминает.

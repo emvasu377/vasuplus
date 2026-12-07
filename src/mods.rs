@@ -21,6 +21,57 @@ const EXTRA: &[(&str, &str)] = &[
 ];
 pub const FIRST_SLOT: i64 = 30;
 
+/// Достаёт из 7z только .vpk: имя файла берётся без пути из архива, наружу из dir записать нельзя.
+fn un7z(src: &str, dir: &str) -> Result<Vec<String>, String> {
+    let err = |e: sevenz_rust2::Error| format!("не распаковать 7z: {e}");
+    let mut r = sevenz_rust2::ArchiveReader::open(src, sevenz_rust2::Password::empty()).map_err(err)?;
+    let mut vpks: Vec<String> = vec![];
+    r.for_each_entries(|e, data| {
+        let name = e.name().rsplit(['/', '\\', ':']).next().unwrap_or_default();
+        if !e.is_directory() && name.to_lowercase().ends_with(".vpk") {
+            let d = format!("{dir}/{}", vpks.len());
+            fs::create_dir_all(&d)?;
+            let p = format!("{d}/{name}");
+            std::io::copy(data, &mut fs::File::create(&p)?)?;
+            vpks.push(p);
+        } else {
+            std::io::copy(data, &mut std::io::sink())?;
+        }
+        Ok(true)
+    }).map_err(err)?;
+    if vpks.is_empty() {
+        return Err("в архиве нет .vpk".into());
+    }
+    vpks.sort();
+    Ok(vpks)
+}
+
+/// Распаковывает rar в dir и возвращает пути всех .vpk внутри.
+fn unrar(src: &str, dir: &str) -> Result<Vec<String>, String> {
+    use std::os::windows::process::CommandExt;
+    let tar = format!("{}/System32/tar.exe", std::env::var("SystemRoot").unwrap_or("C:/Windows".into()));
+    let out = std::process::Command::new(tar).args(["-xf", src, "-C", dir]).creation_flags(0x0800_0000).output().map_err(|e| format!("не распаковать rar: {e}"))?;
+    if !out.status.success() {
+        return Err(format!("не распаковать rar: {}", String::from_utf8_lossy(&out.stderr).trim()));
+    }
+    let (mut dirs, mut vpks) = (vec![std::path::PathBuf::from(dir)], Vec::new());
+    while let Some(d) = dirs.pop() {
+        for e in fs::read_dir(d).map_err(|e| e.to_string())?.flatten() {
+            let p = e.path();
+            if p.is_dir() {
+                dirs.push(p);
+            } else if p.extension().is_some_and(|x| x.eq_ignore_ascii_case("vpk")) {
+                vpks.push(p.to_string_lossy().into_owned());
+            }
+        }
+    }
+    if vpks.is_empty() {
+        return Err("в архиве нет .vpk".into());
+    }
+    vpks.sort();
+    Ok(vpks)
+}
+
 fn hero_name(k: &str) -> Option<&'static str> {
     EXTRA.iter().chain(catalog::HEROES.iter()).find(|h| h.0 == k).map(|h| h.1)
 }
@@ -146,7 +197,26 @@ impl Store {
     pub fn add_file(&self, items: &mut Vec<Value>, src: &str, addons: &str, owned: &Map<String, Value>) -> Result<Vec<Value>, String> {
         let stem = Path::new(src).file_stem().and_then(|x| x.to_str()).unwrap_or("мод");
         let strip = |n: &str| n.strip_suffix("_dir").unwrap_or(n).to_string();
-        let f = fs::File::open(src).map_err(|e| e.to_string())?;
+        let mut f = fs::File::open(src).map_err(|e| e.to_string())?;
+        let mut magic = [0u8; 4];
+        let _ = std::io::Read::read(&mut f, &mut magic);
+        let seven = magic == [b'7', b'z', 0xBC, 0xAF];
+        if &magic == b"Rar!" || seven {
+            // rar распаковывает встроенный в Windows tar (libarchive, «..» в путях не пропускает); 7z он не умеет
+            let tmp = format!("{}/_rar", self.dir);
+            let _ = fs::remove_dir_all(&tmp);
+            fs::create_dir_all(&tmp).map_err(|e| e.to_string())?;
+            let res = if seven { un7z(src, &tmp) } else { unrar(src, &tmp) }.and_then(|vpks| {
+                let one = vpks.len() == 1;
+                vpks.iter().map(|p| {
+                    let base = Path::new(p).file_stem().and_then(|x| x.to_str()).unwrap_or("мод");
+                    let name = if one { stem.to_string() } else { strip(base) };
+                    self.add_vpk(items, p, &name, addons, owned, false, "")
+                }).collect()
+            });
+            let _ = fs::remove_dir_all(&tmp);
+            return res;
+        }
         let Ok(mut z) = zip::ZipArchive::new(f) else {
             return Ok(vec![self.add_vpk(items, src, &strip(stem), addons, owned, false, "")?]);
         };
@@ -274,14 +344,14 @@ impl Store {
         let mut parts: Vec<(&String, bool)> = e.get("parts").and_then(Value::as_object).map(|m| m.iter().map(|(k, v)| (k, v.as_bool().unwrap_or(true))).collect()).unwrap_or_default();
         parts.sort();
         let on: Vec<&str> = parts.iter().filter(|x| x.1).map(|x| x.0.as_str()).collect();
-        format!("cus|{}|{}|{}", s(e, "id"), on.join(","), crc32fast::hash(d.join("\n").as_bytes()))
+        format!("cus|{}|{}|{}|{}", s(e, "id"), on.join(","), crc32fast::hash(d.join("\n").as_bytes()), e["stamp"])
     }
 
     pub fn signature(items: &[Value]) -> Value {
         Value::Array(items.iter().map(|e| {
             let mut parts: Vec<(String, Value)> = e.get("parts").and_then(Value::as_object).map(|m| m.iter().map(|(k, v)| (k.clone(), v.clone())).collect()).unwrap_or_default();
             parts.sort_by(|a, b| a.0.cmp(&b.0));
-            json!([e.get("id"), e.get("slot"), e.get("enabled"), parts.into_iter().map(|(k, v)| json!([k, v])).collect::<Vec<_>>()])
+            json!([e.get("id"), e.get("slot"), e.get("enabled"), e.get("stamp"), parts.into_iter().map(|(k, v)| json!([k, v])).collect::<Vec<_>>()])
         }).collect())
     }
 }
@@ -289,6 +359,28 @@ impl Store {
 #[cfg(test)]
 mod t {
     use super::*;
+    /// cargo test -- --ignored, путь к настоящему архиву в VASU_TEST_RAR
+    #[test]
+    #[ignore]
+    fn rar() {
+        let src = std::env::var("VASU_TEST_RAR").unwrap();
+        let d = std::env::temp_dir().join(format!("vasu_rar_{}", rand::random::<u32>()));
+        fs::create_dir_all(&d).unwrap();
+        let v = unrar(&src, d.to_str().unwrap()).unwrap();
+        assert!(!v.is_empty() && fs::metadata(&v[0]).unwrap().len() > 0);
+        let _ = fs::remove_dir_all(d);
+    }
+    /// то же для 7z: путь в VASU_TEST_7Z
+    #[test]
+    #[ignore]
+    fn sevenz() {
+        let src = std::env::var("VASU_TEST_7Z").unwrap();
+        let d = std::env::temp_dir().join(format!("vasu_7z_{}", rand::random::<u32>()));
+        fs::create_dir_all(&d).unwrap();
+        let v = un7z(&src, d.to_str().unwrap()).unwrap();
+        assert!(fs::metadata(&v[0]).unwrap().len() > 0);
+        let _ = fs::remove_dir_all(d);
+    }
     #[test]
     fn store() {
         let (cnt, h) = analyze(&["models/heroes_wip/hornet/a.vmdl_c".into(), "sounds/vo/hornet/x.vsnd_c".into(), "panorama/layout/a.vxml_c".into()]);

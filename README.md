@@ -8,6 +8,7 @@
 2. Запустите его. Ничего дополнительно ставить не нужно.
 3. Выберите папку, куда распаковать моды. Ярлык на рабочем столе появится сам.
 4. Папку Deadlock программа найдёт сама, а если не найдёт, спросит.
+5. Сам запуск ничего в игру не ставит: закройте Deadlock, отметьте нужное и нажмите **Применить**. Моды включаются только вручную.
 
 Если Windows покажет «Система Windows защитила ваш компьютер», нажмите **Подробнее → Выполнить в любом случае**. Так бывает с любой программой без платной цифровой подписи.
 
@@ -18,7 +19,7 @@
 - **Оптимизация.** Настройки взяты из паков CompLock (deadlockconfig.com): HUD++, исправления движка, урезанные эффекты и физика, угол обзора. Прирост FPS оценивается по данным того же сайта.
 - **Мои моды.** Скин, звуки и прицел Виндикты, моды героев, розовая тема HUD, полоска HP, голосовые напоминания о таймерах.
 - **База модов.** Каталог GameBanana: мод ставится в одно нажатие, вместе с ним подгружаются картинки-превью.
-- **Установленные.** Свои моды в формате `.vpk` или `.zip`: части мода включаются по отдельности, конфликты файлов программа разводит сама.
+- **Установленные.** Свои моды в формате `.vpk`, `.zip`, `.rar` или `.7z`: части мода включаются по отдельности, конфликты файлов программа разводит сама.
 - **Графика.** Правка `video.txt` и готовые наборы настроек.
 - Кнопка «Сбросить» возвращает все настройки к изначальным.
 
@@ -48,7 +49,7 @@ VASU+ is a Windows app that installs performance tweaks and mods for Deadlock.
 
 If Windows shows "Windows protected your PC", click **More info → Run anyway**. This happens with any app that has no paid code signature.
 
-**Features:** FPS optimization from the CompLock packs (deadlockconfig.com), custom mods (Vindicta skin and sounds, pink HUD, HP bar, voice timer reminders), one-click GameBanana mod browser, your own `.vpk`/`.zip` mods with automatic conflict fixing, graphics presets, and a Reset button that restores the defaults.
+**Features:** FPS optimization from the CompLock packs (deadlockconfig.com), custom mods (Vindicta skin and sounds, pink HUD, HP bar, voice timer reminders), one-click GameBanana mod browser, your own `.vpk`/`.zip`/`.rar`/`.7z` mods with automatic conflict fixing, graphics presets, and a Reset button that restores the defaults.
 
 ## Сборка из исходников
 
