@@ -1,5 +1,7 @@
 # VASU+
 
+[Русский](#что-умеет) · [English](#english)
+
 Программа для Windows, которая ставит оптимизацию и моды для Deadlock.
 
 ## [⬇ СКАЧАТЬ VASU+.exe](https://github.com/emvasu377/vasuplus/releases/latest/download/VASU%2B.exe)
@@ -18,24 +20,48 @@
 
 - **Оптимизация.** Настройки взяты из паков CompLock (deadlockconfig.com): HUD++, исправления движка, урезанные эффекты и физика, угол обзора. Прирост FPS оценивается по данным того же сайта.
 - **Мои моды.** Скин, звуки и прицел Виндикты, моды героев, розовая тема HUD, полоска HP, голосовые напоминания о таймерах.
-- **База модов.** Каталог GameBanana: мод ставится в одно нажатие, вместе с ним подгружаются картинки-превью.
-- **Установленные.** Свои моды в формате `.vpk`, `.zip`, `.rar` или `.7z`: части мода включаются по отдельности, конфликты файлов программа разводит сама.
+- **Моды.** Каталог GameBanana: мод ставится в одно нажатие. Свои моды в формате `.vpk`, `.zip`, `.rar` или `.7z`: части мода включаются по отдельности, конфликты файлов программа разводит сама.
+- **Урон.** Вид и размер цифр урона, показ без анимации.
 - **Графика.** Правка `video.txt` и готовые наборы настроек.
 - Кнопка «Сбросить» возвращает все настройки к изначальным.
 
 ## Скриншоты
 
-![Оптимизация](docs/screens/1-optimization.png)
+**Оптимизация**
 
-![Мои моды](docs/screens/2-my-mods.webp)
+![Оптимизация](docs/screens/ru/1-optimization.png)
 
-![База модов](docs/screens/3-mod-db.webp)
+**Полоски каста**
 
-![Установленные моды](docs/screens/4-installed.png)
+![Полоски каста](docs/screens/ru/2-cast-bars.webp)
 
-![Графика](docs/screens/5-graphics.png)
+**Угол обзора и исправления движка**
+
+![Угол обзора и исправления движка](docs/screens/ru/3-fov-engine.png)
+
+**Ткань героев и полоска здоровья**
+
+![Ткань героев и полоска здоровья](docs/screens/ru/4-cloth-hpbar.png)
+
+**Мои моды**
+
+![Мои моды](docs/screens/ru/5-my-mods.png)
+
+**Каталог модов**
+
+![Каталог модов](docs/screens/ru/6-mods.webp)
+
+**Графика**
+
+![Графика](docs/screens/ru/7-graphics.png)
+
+**Урон**
+
+![Урон](docs/screens/ru/8-damage.png)
 
 ## English
+
+[Screenshots](#screenshots)
 
 VASU+ is a Windows app that installs performance tweaks and mods for Deadlock.
 
@@ -49,7 +75,41 @@ VASU+ is a Windows app that installs performance tweaks and mods for Deadlock.
 
 If Windows shows "Windows protected your PC", click **More info → Run anyway**. This happens with any app that has no paid code signature.
 
-**Features:** FPS optimization from the CompLock packs (deadlockconfig.com), custom mods (Vindicta skin and sounds, pink HUD, HP bar, voice timer reminders), one-click GameBanana mod browser, your own `.vpk`/`.zip`/`.rar`/`.7z` mods with automatic conflict fixing, graphics presets, and a Reset button that restores the defaults.
+**Features:** FPS optimization from the CompLock packs (deadlockconfig.com), custom mods (Vindicta skin and sounds, pink HUD, HP bar, voice timer reminders), one-click GameBanana mod browser, your own `.vpk`/`.zip`/`.rar`/`.7z` mods with automatic conflict fixing, graphics presets, damage number settings, and a Reset button that restores the defaults.
+
+### Screenshots
+
+**Optimization**
+
+![Optimization](docs/screens/en/1-optimization.png)
+
+**Cast bars**
+
+![Cast bars](docs/screens/en/2-cast-bars.webp)
+
+**Field of view and engine fixes**
+
+![Field of view and engine fixes](docs/screens/en/3-fov-engine.png)
+
+**Hero cloth and health bar**
+
+![Hero cloth and health bar](docs/screens/en/4-cloth-hpbar.png)
+
+**My mods**
+
+![My mods](docs/screens/en/5-my-mods.png)
+
+**Mod catalog**
+
+![Mod catalog](docs/screens/en/6-mods.png)
+
+**Graphics**
+
+![Graphics](docs/screens/en/7-graphics.png)
+
+**Damage**
+
+![Damage](docs/screens/en/8-damage.png)
 
 ## Сборка из исходников
 
