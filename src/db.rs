@@ -939,7 +939,7 @@ pub fn my_tiles(m: &mut Main, ui: &mut Ui) {
                 Entry::Own(k) => {
                     let (title, text, badge, on, img) = match *k {
                         "vin" => ("Виндикта", "Скин Makiatto, винтовка Izanagi's Burden, звуки выстрелов, перезарядки и ульты, прицел.", "Скин + звук + HUD", m.s("vin") != "off", Some(format!("{lib}/modimg/iz_0.jpg"))),
-                        "theme" => ("Розовая тема HUD", "Патроны, дуги стамины и круги способностей в мягкой розовой гамме.", "HUD", m.b("theme"), None),
+                        "theme" => ("Розовая тема HUD", "Патроны, дуги стамины и круги способностей в мягкой розовой гамме.", "HUD", m.b("theme"), Some(format!("{lib}/modimg/theme_1.png"))),
                         _ => ("Голосовые напоминания", "Голос заранее говорит, что скоро появится на карте. Озвучка Deadlock for Dummies.", "Звук", m.b("voice"), None),
                     };
                     let img = img.filter(|p| std::path::Path::new(p).is_file());
@@ -1141,11 +1141,7 @@ pub fn detail_view(m: &mut Main, ui: &mut Ui) {
                 }
                 let imgs = item_images(&items[0]);
                 if !imgs.is_empty() {
-                    ui.horizontal_wrapped(|ui| {
-                        for p in &imgs {
-                            shot(ui, p, Vec2::new(360.0, 203.0));
-                        }
-                    });
+                    m.pictures(ui, imgs);
                     ui.add_space(8.0);
                 }
                 let note = mods::s(&items[0], "note");

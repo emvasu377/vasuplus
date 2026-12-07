@@ -233,6 +233,7 @@ impl<'a> Card<'a> {
             ui.add_space(self.indent);
             Frame::new().fill(CARD).corner_radius(CornerRadius::same(14)).inner_margin(Margin::symmetric(14, 10)).show(ui, |ui| {
                 ui.set_width(ui.available_width());
+                ui.vertical(|ui| {
                 ui.with_layout(Layout::right_to_left(Align::Min), |ui| {
                     f(ui, true);
                     ui.with_layout(Layout::top_down(Align::Min), |ui| {
@@ -251,8 +252,10 @@ impl<'a> Card<'a> {
                         if !self.warn.is_empty() {
                             ui.add(egui::Label::new(t(self.warn, 13.0, WARN)).wrap());
                         }
-                        f(ui, false);
                     });
+                });
+                // под строкой с кнопками, на всю ширину: иначе картинки идут узким столбиком
+                f(ui, false);
                 });
             });
         });

@@ -19,7 +19,7 @@ pub const HUD_FEATS: &[(&str, &str, &str, &str, bool)] = &[
     ("xnolines", "xNoLines", "Линии вокруг прицела при попадании", "Штрихи вокруг прицела при попадании по цели.", false),
     ("xglow", "xGlow", "Красное свечение при хедшоте", "Красное свечение линий прицела при попадании в голову.", false),
 ];
-pub const HUD_BARSTYLES: &[(&str, &str)] = &[("min", "Минимальные"), ("cl", "Подробные"), ("cls", "Классические")];
+pub const HUD_BARSTYLES: &[(&str, &str)] = &[("cls", "Ванилла"), ("cl", "Упрощённый"), ("min", "Минимальный")];
 
 /// Режимы HUD++: включённые пункты, стиль полосок, вид урона.
 pub fn hud_mode(m: &str) -> Option<(&'static [&'static str], &'static str, &'static str)> {

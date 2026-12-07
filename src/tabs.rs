@@ -54,26 +54,31 @@ impl Main {
             return out;
         }
         ui.add_space(8.0);
-        ui.horizontal_wrapped(|ui| {
-            for (k, label, fp) in shots {
-                let on = *k == cur;
+        // четыре кадра ставим 2×2
+        let (cols, w) = crate::app::grid(ui, shots.len(), 328.0);
+        let img = Vec2::new(w - 8.0, ((w - 8.0) * 9.0 / 16.0).round());
+        for row in shots.chunks(cols) {
+        ui.horizontal(|ui| {
+            for (k, label, fp) in row {
+                let on = **k == cur;
                 // кнопка вне карточки: клик по всей карточке иначе перехватывает её нажатие
-                ui.allocate_ui_with_layout(Vec2::new(328.0, 240.0), Layout::top_down(Align::Center), |ui| {
+                ui.allocate_ui_with_layout(Vec2::new(w, img.y + 82.0), Layout::top_down(Align::Center), |ui| {
                     let r = egui::Frame::new().stroke(Stroke::new(2.0, if on { ACC } else { CARD })).corner_radius(CornerRadius::same(12)).inner_margin(2).show(ui, |ui| {
-                        ui.allocate_ui_with_layout(Vec2::new(320.0, 0.0), Layout::top_down(Align::Center), |ui| {
-                            ui.add(egui::Image::new(format!("file:///{fp}")).fit_to_exact_size(Vec2::new(320.0, 180.0)).corner_radius(12));
-                            ui.label(t(*label, 12.0, MUT));
+                        ui.allocate_ui_with_layout(Vec2::new(img.x, 0.0), Layout::top_down(Align::Center), |ui| {
+                            ui.add(egui::Image::new(format!("file:///{fp}")).fit_to_exact_size(img).corner_radius(12));
+                            ui.label(t(**label, 12.0, MUT));
                         });
                     }).response.interact(Sense::click()).on_hover_cursor(egui::CursorIcon::PointingHand);
                     if r.clicked() {
                         out = Some(k.to_string());
                     }
                     if btn(ui, "🔍 Открыть").clicked() {
-                        zoom(ui.ctx(), &fp);
+                        zoom(ui.ctx(), fp);
                     }
                 });
             }
         });
+        }
         out
     }
 
@@ -112,15 +117,21 @@ pub fn tab_packs(m: &mut Main, ui: &mut Ui) {
             ui.add(egui::Label::new(tb(catalog::hud_mode_text(&m.s("hud.mode")), 13.0, ACCT)).wrap());
         }
     });
-    let cur = m.s("hud");
-    let ch = arr(&hud, "choice").iter().find(|c| vs(c, "id") == cur || vs(c, "id") == "cumulative").cloned();
-    m.seg_card(ui, Card::new("Числа урона", "Цифры урона, который наносите вы. «Скрыты» убирает их полностью (режим HUD «Минимум» выбирает это сам). «Суммой»: вместо цифры на каждое попадание одна растущая на цель, поэтому цифр меньше. «Обычные»: как в игре. Урон по вам этот пункт не меняет: метки, откуда по вам стреляют, уменьшает группа движка «Кэш интерфейса».").indent(24.0)
-        .badges(Main::gain_badges(&hud, ch.as_ref())), "hud", &[("cumulative", "Суммой"), ("hidden", "Скрыты"), ("vanilla", "Обычные")]);
     for (k, _, title, desc, _) in catalog::HUD_FEATS {
         let key = format!("hud.{k}");
         m.card(ui, Card::new(title, desc).indent(24.0), Some(&key), |m, ui, r| {
-            if r && *k == "oldbars" {
-                m.seg_key(ui, "hud.barstyle", catalog::HUD_BARSTYLES);
+            // выбор стиля только картинками: кнопки справа сужали карточку, и кадры шли столбиком
+            if *k != "oldbars" || r {
+                return;
+            }
+            let cur = if m.b("hud.oldbars") { m.s("hud.barstyle") } else { "off".into() };
+            let mut opts = vec![("off", "Стандартный")];
+            opts.extend_from_slice(catalog::HUD_BARSTYLES);
+            if let Some(v) = m.preview(ui, &opts, &cur, "bar_") {
+                m.set("hud.oldbars", v != "off");
+                if v != "off" {
+                    m.set("hud.barstyle", v);
+                }
             }
         });
     }
@@ -290,6 +301,35 @@ fn cloth_tile(ui: &mut Ui, icon: i64, name: &str, on: &mut bool) -> bool {
     ch
 }
 
+pub fn tab_damage(m: &mut Main, ui: &mut Ui) {
+    m.banner(ui, "Урон", "Как выглядят цифры урона, который наносите вы. Выберите, затем нажмите «Применить» при закрытой игре. То же меняется прямо в игре: меню паузы, VASU+, вкладка «Урон»; сохранённое в игре важнее выбранного здесь.");
+    const KINDS: &[(&str, &str)] = &[("vanilla", "Попадания"), ("cumulative", "Суммой"), ("hidden", "Скрыты")];
+    m.card(ui, Card::new("Числа урона", "• Попадания: цифра от каждого попадания, общей суммы нет\n• Суммой: одна растущая цифра на цель\n• Скрыты: цифр нет совсем\nНужны обе сразу, как в самой игре: поставьте в «Оптимизации» режим HUD «Выкл»."), None, |m, ui, r| {
+        if r {
+            m.seg_key(ui, "hud", KINDS);
+            return;
+        }
+        // сразу видно, что изменил выбор
+        let cur = m.s("hud");
+        let now = match cur.as_str() {
+            "vanilla" => "Сейчас: видно урон каждого попадания, общей суммы рядом нет.",
+            "cumulative" => "Сейчас: урон складывается в одну цифру на цель.",
+            "hidden" => "Сейчас: числа урона не показываются.",
+            _ => "Сейчас: HUD не меняется, числа как в самой игре.",
+        };
+        ui.add(egui::Label::new(tb(now, 14.0, ACCT)).wrap());
+        if let Some(k) = m.preview(ui, KINDS, &cur, "dmg_") {
+            m.set("hud", k);
+        }
+    });
+    m.card(ui, Card::new("Размер цифр урона", "Впишите свой процент (от 30 до 300) или нажмите − и +. 100% как в игре. Работает с «Попадания» и «Суммой»."), None, |m, ui, r| {
+        if r {
+            m.number(ui, "dmg.size", 30.0, 300.0, 5.0, true, &|v| format!("{v:.0}%"));
+        }
+    });
+    m.card(ui, Card::new("Цифры урона без анимации", "Цифры появляются сразу своим цветом и размером, без вспышки и «выпрыгивания»."), Some("dmg.still"), |_, _, _| {});
+}
+
 pub fn tab_mine(m: &mut Main, ui: &mut Ui) {
     m.banner(ui, "Мои моды", "Всё, что сделано руками: скин и звуки Виндикты, розовая тема HUD, голосовые напоминания. Ниже все скачанные и добавленные моды.");
     crate::db::my_tiles(m, ui);
@@ -360,8 +400,8 @@ pub fn vin_cards(m: &mut Main, ui: &mut Ui) {
 
 pub fn theme_cards(m: &mut Main, ui: &mut Ui) {
     heading(ui, "HUD", "Поверх HUD++ из CompLock");
-    m.simple(ui, Card::new("Розовая тема", "Крупные патроны, дуги стамины и круги способностей в мягкой розовой гамме. Заменяет несколько файлов стилей HUD (5 штук), \
-работает вместе с HUD++ и без него."), "theme");
+    m.card(ui, Card::new("Розовая тема", "Крупные патроны, дуги стамины и круги способностей в мягкой розовой гамме. Заменяет несколько файлов стилей HUD (5 штук), \
+работает вместе с HUD++ и без него."), Some("theme"), |m, ui, r| if !r { m.shots(ui, "theme") });
 }
 
 pub fn voice_cards(m: &mut Main, ui: &mut Ui) {

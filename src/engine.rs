@@ -274,7 +274,7 @@ pub fn default_sel() -> Sel {
     let mut s: Sel = serde_json::from_value(json!({"hud": "hidden", "hud.mode": "min", "fov": 2.40, "fov.auto": false, "particles": "reduced", "theme": true,
         "hpbar": "rect", "vin": "burden", "vin.skin": "makiatto", "vin.fire": "izanagi", "vin.reload": true, "vin.ult": true, "vin.scope": "cross",
         "vin.zoom": 1.35, "vin.zoom.std": false, "mod.haze": false, "mod.haze.voice": false, "mod.venator": false, "mod.violet": false,
-        "voice": true, "voice.lead": 20, "gfx.scale": 100, "gfx.preset": "Минимум, но не плоско", "phys.props": true, "keep.rugs": true, "keep.tex": true, "view.dist": 7000})).unwrap();
+        "voice": true, "voice.lead": 20, "gfx.scale": 100, "gfx.preset": "Минимум, но не плоско", "phys.props": true, "keep.rugs": true, "keep.tex": true, "view.dist": 7000, "dmg.size": 100, "dmg.still": false})).unwrap();
     for o in ["soundcap", "brighterlighting", "ragdolls", "ticklines"] {
         s.insert(format!("opt.{o}"), true.into());
     }
@@ -838,7 +838,7 @@ impl Engine {
     pub fn plan<'a>(&'a self, sel: &'a Sel, prog: Prog<'a>) -> BTreeMap<i64, (String, Build<'a>, String)> {
         let mut items: BTreeMap<i64, (String, Build<'a>, String)> = BTreeMap::new();
         let lib = lib();
-        let hudfile = match st(sel, "hud") { "cumulative" => Some("hud.vpk"), "hidden" => Some("hud_nodamage.vpk"), "vanilla" => Some("hud_vanilla.vpk"), _ => None };
+        let hudfile = match st(sel, "hud") { "cumulative" | "hidden" | "vanilla" => Some("hud.vpk"), _ => None };
         let theme = b(sel, "theme");
         let voice = b(sel, "voice") && hudfile.is_some();
         let trig: Vec<(i64, bool)> = VOICE.iter().map(|(t, ..)| (*t, bd(sel, &format!("voice.{t}"), true))).collect();
@@ -846,7 +846,10 @@ impl Engine {
         if hudfile.is_some() || theme {
             let want = if hudfile.is_some() { Self::hud_want(sel) } else { vec![] };
             let crc = hudfile.map(|h| self.part0(h)["crc"].to_string()).unwrap_or_default();
-            let key = format!("hud2|{}|{crc}|{theme}|{voice}|{:?}|{lead}|{:?}|{}", hudfile.unwrap_or("None"), if voice { trig.clone() } else { vec![] }, want,
+            let mode = match st(sel, "hud") { "cumulative" => 1, "hidden" => 2, _ => 0 };
+            let (size, still) = ((f(sel, "dmg.size") as i64).clamp(30, 300), b(sel, "dmg.still"));
+            let ru = !crate::i18n::en();
+            let key = format!("hud9|{ru}|{mode}|{size}|{still}|{}|{crc}|{theme}|{voice}|{:?}|{lead}|{:?}|{}", hudfile.unwrap_or("None"), if voice { trig.clone() } else { vec![] }, want,
                               self.libsig(&["theme_pink.vpk", "voice_hud.vpk"]));
             let lib = lib.clone();
             let trig = trig.clone();
@@ -871,6 +874,11 @@ impl Engine {
                 if let Some(d) = files.get(k) {
                     let d = menu_patch(d)?;
                     files.insert(k.into(), d);
+                }
+                if hudfile.is_some() {
+                    damage_tab(&mut files, mode, size, still)?;
+                    menu_ru(&mut files, ru)?;
+                    ammo_size(&mut files, theme)?;
                 }
                 vpk::write(dst, &files)
             }), if hudfile.is_some() { "HUD++ и тема".into() } else { "розовая тема".into() }));
@@ -1201,14 +1209,216 @@ fn zoom_patch(data: &[u8], zoom: Option<f64>) -> R<Vec<u8>> {
 
 /// Строки COMPLOCK и Sound Mixer удлиняют нижний блок меню паузы: поднимаем крупные кнопки над ним.
 fn menu_patch(data: &[u8]) -> R<Vec<u8>> {
-    const CSS: &str = "\n#changehero { margin-bottom: 350px; }\n#HudppPlay { margin-bottom: 350px; }\n.CanChangeHero #HudppPlay { margin-bottom: 420px; }\n";
+    style_patch(data, "\n#changehero { margin-bottom: 350px; }\n#HudppPlay { margin-bottom: 350px; }\n.CanChangeHero #HudppPlay { margin-bottom: 420px; }\n")
+}
+
+/// Замена строки в скрипте HUD++; если её там нет (пак обновился), установка останавливается с ошибкой.
+fn swap(src: String, from: &str, to: &str) -> R<String> {
+    if !src.contains(from) {
+        return Err(format!("в скрипте HUD++ не нашлась строка «{from}»"));
+    }
+    Ok(src.replacen(from, to, 1))
+}
+
+/// Размеры цифр и «без анимации»: правила включаются классом на корне HUD, поэтому меняются прямо в игре.
+fn damage_css() -> String {
+    let rules = |prefix: &str, body: &str| {
+        let sel: Vec<String> = ["bullet_damage_new", "ability_damage_new", "melee_damage_new", "pure_damage_new", "healing", "cumulative", "cumulative_final"]
+            .iter().map(|c| format!("{prefix} .{c} .HudIndicatorContainer .HudIndicatorText")).collect();
+        format!("\n{} {{ {body} }}", sel.join(", "))
+    };
+    let mut css: String = (30..=300).step_by(5).filter(|n| *n != 100).map(|n| rules(&format!(".HudppDS{n}"), &format!("ui-scale: {n}%;"))).collect();
+    // длительность почти ноль: цвет сразу конечный, без «выпрыгивания»
+    css += &rules(".HudppDmgStill", "animation-duration: 0.001s;");
+    let totals = |tail: &str| [".WindowRoot.cumulative", ".WindowRoot.cumulative_final", ".cumulative .WindowRoot", ".cumulative_final .WindowRoot"]
+        .map(|c| format!(".HudppDmgHits {c}{tail}")).join(", ");
+    css += &format!("\n{} {{ width: 0px; height: 0px; overflow: clip; }}", totals(""));
+    // лечение суммой остаётся, как у «скрытых»
+    css += &format!("\n{} {{ width: 100px; height: 300px; overflow: squish; }}", totals(".healing"));
+    css += "\n.HudppDmgStill .cumulative .HudIndicatorContainer, .HudppDmgStill .cumulative.emphasize .HudIndicatorContainer { animation-name: fade; animation-duration: 1.25s; }";
+    css
+}
+
+/// Вкладка Damage в меню COMPLOCK: вид цифр (0 попадания, 1 суммой, 2 скрыты), размер и анимация.
+fn damage_tab(files: &mut vpk::Files, mode: i32, size: i64, still: bool) -> R<()> {
+    let mut script = |name: &str, f: &dyn Fn(String) -> R<String>| -> R<()> {
+        let k = format!("panorama/scripts/{name}.vjs_c");
+        let d = vres::edit_data(files.get(&k).ok_or_else(|| format!("в HUD++ нет {name}"))?, f)?;
+        files.insert(k, d);
+        Ok(())
+    };
+    script("hudpp_settings", &|s| {
+        let s = swap(s, "var DEFAULTS = {", &format!("var DEFAULTS = {{\n    dmgMode: {mode}, dmgSize: {size}, dmgStill: {still},"))?;
+        let s = swap(s, "var TOGGLES = {", "var TOGGLES = { dmgStill: \"HudppDmgStill\",")?;
+        let s = swap(s, "var STEPS = {", "var STEPS = {\n    dmgMode: { min: 0, max: 2, step: 1 },\n    dmgSize: { min: 30, max: 300, step: 5 },")?;
+        let s = swap(s, "function apply(h, s) {", r#"function damage(h, s) {
+    if (!ok(h)) return;
+    setClass(h, "HudppDmg", s.dmgMode !== 0);
+    setClass(h, "HudppDmgHits", s.dmgMode === 0);
+    for (var n = 30; n <= 300; n += 5) setClass(h, "HudppDS" + n, n !== 100 && n === s.dmgSize);
+    setClass(h, "HudppDmgStill", !!s.dmgStill);
+    $.DispatchEvent("CitadelConCommand", "citadel_damage_text_cumulative_mode " + (s.dmgMode === 2 ? 0 : 1));
+  }
+
+  function apply(h, s) {
+    damage(h, s);"#)?;
+        let s = swap(s, "function applyKey(h, s, k, old) {", "function applyKey(h, s, k, old) {\n    if (/^dmg/.test(k)) { damage(h, s); return; }")?;
+        swap(s, "normalize: normalize,", "damage: damage, normalize: normalize,")
+    })?;
+    script("hudpp_hud", &|s| {
+        let s = swap(s, "$.DispatchEvent(\"CitadelConCommand\", \"citadel_damage_text_cumulative_mode \" + S.damageMode);", "")?;
+        swap(s, "var cur = S.session(root);", "var cur = S.session(root);\n  S.damage(root, cur || S.normalize(null));")
+    })?;
+    script("hudpp_menu", &|s| {
+        let s = swap(s, "[\"xh\", \"Crosshair\"]]", "[\"xh\", \"Crosshair\"], [\"dmg\", \"Damage\"]]")?;
+        let s = swap(s, "return t[0] === \"hud\" || ", "return t[0] === \"hud\" || t[0] === \"dmg\" || ")?;
+        let s = swap(s, "var RESET = {", "var RESET = { dmg: \"Reset damage\",")?;
+        let s = swap(s, "var t = xKey(k) ? ", "var t = /^dmg/.test(k) ? \"dmg\" : xKey(k) ? ")?;
+        let s = swap(s, "xh: crosshairTab };", "xh: crosshairTab, dmg: damageTab };")?;
+        swap(s, "function hudTab(parent) {", r#"function damageTab(parent) {
+    var sec = section(parent, "Damage numbers");
+    choiceRow(sec, { key: "dmgMode", title: "Numbers", options: [[{ dmgMode: 0 }, "Hits"], [{ dmgMode: 1 }, "Total"], [{ dmgMode: 2 }, "Hidden"]] });
+    slideRow(sec, { key: "dmgSize", title: "Size", fmt: pct });
+    toggleRow(sec, { key: "dmgStill", title: "No Animation", desc: "Numbers appear at once, without the pop." });
+  }
+
+  function hudTab(parent) {"#)
+    })?;
+    for (name, css) in [("hud_event_indicator", damage_css()), ("hudpp_menu", "\n.HudppTab_dmg .HudppBodyDmg { visibility: visible; }\n".into())] {
+        let k = format!("panorama/styles/{name}.vcss_c");
+        let d = style_patch(files.get(&k).ok_or_else(|| format!("в HUD++ нет стиля {name}"))?, &css)?;
+        files.insert(k, d);
+    }
+    Ok(())
+}
+
+/// Русский язык меню COMPLOCK и переключатель RU/EN в шапке; выбор сохраняется вместе с настройками HUD++.
+fn menu_ru(files: &mut vpk::Files, ru: bool) -> R<()> {
+    let mut script = |name: &str, f: &dyn Fn(String) -> R<String>| -> R<()> {
+        let k = format!("panorama/scripts/{name}.vjs_c");
+        let d = vres::edit_data(files.get(&k).ok_or_else(|| format!("в HUD++ нет {name}"))?, f)?;
+        files.insert(k, d);
+        Ok(())
+    };
+    script("hudpp_settings", &|s| {
+        let s = swap(s, "var DEFAULTS = {", &format!("var DEFAULTS = {{\n    uiLang: {},", ru as u8))?;
+        swap(s, "var STEPS = {", "var STEPS = {\n    uiLang: { min: 0, max: 1, step: 1 },")
+    })?;
+    script("hudpp_menu", &|s| {
+        let s = swap(s, "function label(parent, cl, text) {", &format!("{MENU_RU}\n  function label(parent, cl, text) {{"))?;
+        let s = swap(s, "l.text = text;", "if (RU[text]) words.push([l, text]);\n    l.text = TR(text);")?;
+        let s = swap(s, "status.text = text;", "status.text = TR(text);")?;
+        let s = swap(s, "String(text).replace(", "String(TR(text)).replace(")?;
+        let s = swap(s, "var t = undo ? \"Undo\" : RESET[scope()];", "var t = TR(undo ? \"Undo\" : RESET[scope()]);")?;
+        // язык не относится ни к одной вкладке: «Сбросить» его не трогает
+        let s = swap(s, "if (key !== \"v\" && key !== \"t\") {", "if (key !== \"v\" && key !== \"t\" && key !== \"uiLang\") {")?;
+        let s = swap(s, "\"Classic\"]", "\"Vanilla\"]")?;
+        let s = swap(s, "\"Detailed\"]", "\"Simple\"]")?;
+        let s = swap(s, "var closeButton = button(", "langSwitch(head);\n    var closeButton = button(")?;
+        let s = swap(s, "TITLE = \"COMPLOCK\"", "TITLE = \"VASU+\"")?;
+        swap(s, "function label(parent, cl, text) {", "$.Schedule(0.1, function () {\n    var opener = $.GetContextPanel().FindChildTraverse(\"HudppMenuButton\");\n    if (opener && opener.GetChild(0)) opener.GetChild(0).text = \"VASU+\";\n  });\n\n  function label(parent, cl, text) {")
+    })?;
+    let k = "panorama/styles/hudpp_menu.vcss_c";
+    let d = style_patch(files.get(k).ok_or("в HUD++ нет стиля hudpp_menu")?, "
+.HudppLang { width: 76px; height: 28px; vertical-align: center; margin-right: 8px; }
+.HudppRu .HudppTab { padding: 9px 9px 7px 9px; }
+.HudppRu .HudppTabLabel { font-size: 14px; letter-spacing: 0px; }
+.HudppRu .HudppSlideTitle { width: 118px; font-size: 14px; }
+.HudppRu .HudppChoiceLabel { font-size: 13px; }
+")?;
+    files.insert(k.into(), d);
+    Ok(())
+}
+
+/// Размер чисел патронов (слева текущие, справа магазин): ползунки в той же вкладке Damage.
+/// Не во вкладке прицела: там HUD++ прячет патроны на время настройки.
+fn ammo_size(files: &mut vpk::Files, theme: bool) -> R<()> {
+    let mut script = |name: &str, f: &dyn Fn(String) -> R<String>| -> R<()> {
+        let k = format!("panorama/scripts/{name}.vjs_c");
+        let d = vres::edit_data(files.get(&k).ok_or_else(|| format!("в HUD++ нет {name}"))?, f)?;
+        files.insert(k, d);
+        Ok(())
+    };
+    script("hudpp_settings", &|s| {
+        let s = swap(s, "var DEFAULTS = {", "var DEFAULTS = {\n    ammoCur: 100, ammoMax: 100,")?;
+        swap(s, "var STEPS = {", "var STEPS = {\n    ammoCur: { min: 50, max: 250, step: 10, cls: \"HudppAC\" },\n    ammoMax: { min: 50, max: 250, step: 10, cls: \"HudppAM\" },")
+    })?;
+    script("hudpp_menu", &|s| {
+        let s = swap(s, "var t = /^dmg/.test(k) ? ", "var t = /^(dmg|ammo)/.test(k) ? ")?;
+        swap(s, "function hudTab(parent) {", "var damageOnly = damageTab;\n  damageTab = function (parent) {\n    damageOnly(parent);\n    var sec = section(parent, \"Ammo\");\n    slideRow(sec, { key: \"ammoCur\", title: \"Current\", fmt: pct });\n    slideRow(sec, { key: \"ammoMax\", title: \"Magazine\", fmt: pct });\n  };\n\n  function hudTab(parent) {")
+    })?;
+    // исходные размеры шрифта и ширины: у розовой темы они крупнее, чем в игре
+    let (cur, cur_w, max, max_w) = if theme { (30, 60, 22, 70) } else { (16, 32, 16, 50) };
+    let css: String = (50..=250).step_by(10).filter(|n| *n != 100).map(|n| {
+        format!("\n.HudppAC{n} .weapon_ammo {{ font-size: {}px; width: {}px; }}\n.HudppAM{n} .weapon_ammo_max {{ font-size: {}px; width: {}px; }}", cur * n / 100, cur_w * n / 100, max * n / 100, max_w * n / 100)
+    }).collect();
+    let k = "panorama/styles/ability_hud_elements/element_gun.vcss_c";
+    let d = style_patch(files.get(k).ok_or("в HUD++ нет стиля element_gun")?, &css)?;
+    files.insert(k.into(), d);
+    Ok(())
+}
+
+const MENU_RU: &str = r##"var RU = {
+    "Combat": "Бой", "Top Bar": "Верхняя панель", "Stats": "Статы", "Style": "Вид", "Damage numbers": "Числа урона",
+    "Passive Items Under Crosshair": "Пассивки под прицелом", "Passive item cooldowns below the crosshair.": "Перезарядка пассивных предметов под прицелом.",
+    "Active Items In Passive Row": "Активки в ряду пассивок", "Also shows active items in the passive item row.": "Показывает в этом ряду и активные предметы.",
+    "Ability Bars": "Полосы способностей", "Plain cast and channel bars instead of the animated text.": "Простые полосы применения вместо анимированного текста.",
+    "Bar Style": "Стиль", "Vanilla": "Ванилла", "Simple": "Упрощённый", "Minimal": "Минимальный",
+    "Fade Missing Heroes": "Затемнять пропавших", "Heroes not seen on the map fade in the top bar.": "Герои, которых не видно на карте, тускнеют наверху.",
+    "Rift Timer": "Таймер разлома", "Unstable Rift spawn time under the enemy score.": "Время появления разлома под счётом врага.",
+    "Player Names": "Имена игроков", "Player names over the hero portraits.": "Имена игроков над портретами героев.",
+    "Purchase Popups": "Покупки игроков", "Items a player just bought, under their portrait.": "Только что купленные предметы под портретом.",
+    "Hide Stats Always": "Всегда скрывать статы", "Never shows the stat gauges on the left, not even in the shop or on the scoreboard.": "Шкалы статов слева не показываются даже в магазине и таблице.",
+    "Opacity": "Прозрачность", "Background": "Фон", "Size": "Размер", "Right margin": "Отступ справа", "Bottom margin": "Отступ снизу",
+    "Hero Health": "Здоровье героев", "Health of the other heroes as a bar on their minimap icons.": "Здоровье других героев полоской на значках миникарты.",
+    "Ult Status": "Готовность ульты", "A dot on the minimap icons of the other heroes: white when their ult is ready, black when it is not.": "Точка на значке героя: белая, если ульта готова, чёрная, если нет.",
+    "Ally Health Color": "Цвет союзников", "Enemy Health Color": "Цвет врагов",
+    "Custom Crosshair": "Свой прицел", "HUD++ crosshair and hit markers. Off shows the crosshair of the game, as set in its Settings.": "Прицел и отметки HUD++. Если выключить, будет прицел из настроек игры.",
+    "Duration": "Длительность", "Length": "Длина", "Width": "Толщина", "Gap": "Зазор", "Scale": "Масштаб", "Border": "Обводка", "Border opacity": "Альфа обводки",
+    "Headshot glow": "Свечение в голову", "Red glow around the lines on a headshot.": "Красное свечение линий при попадании в голову.",
+    "Hit flash": "Вспышка прицела", "The crosshair flashes in the hit color on a hit.": "Прицел вспыхивает цветом попадания.",
+    "Hit marker lines": "Линии попадания", "Marks around the crosshair on a hit.": "Отметки вокруг прицела при попадании.",
+    "Body shot": "В тело", "Head shot": "В голову", "Headshot": "В голову", "Color": "Цвет",
+    "White": "Белый", "Red": "Красный", "Orange": "Оранжевый", "Yellow": "Жёлтый", "Green": "Зелёный", "Cyan": "Голубой", "Magenta": "Пурпурный", "Pink": "Розовый",
+    "Crosshair": "Прицел", "Hit markers": "Попадания", "Minimap": "Миникарта", "Damage": "Урон",
+    "Reset HUD": "Сбросить HUD", "Reset minimap": "Сбросить миникарту", "Reset crosshair": "Сбросить прицел", "Reset hit markers": "Сбросить отметки", "Reset damage": "Сбросить урон",
+    "Undo": "Отменить", "Reset": "Сброс", "Back to the game": "Вернуться в игру", "Close the color bar": "Закрыть палитру", "Any color: opens the color bar": "Любой цвет: открыть палитру", "By": "Авторы",
+    "Ammo": "Патроны", "Current": "Текущие", "Magazine": "Магазин",
+    "Numbers": "Цифры", "Hits": "Попадания", "Total": "Суммой", "Hidden": "Скрыты", "No Animation": "Без анимации", "Numbers appear at once, without the pop.": "Цифры появляются сразу, без эффекта.",
+    "Not saved": "Не сохранено", "Saved": "Сохранено", "Saving...": "Сохраняю...", "Not saved yet": "Пока не сохранено", "Not loaded": "Не загружено", "Kept until the game closes": "До выхода из игры",
+    "Not saved, kept until the game closes": "Не сохранено, действует до выхода из игры",
+    "The saved settings are still loading: changes are kept and saved once they are here": "Настройки ещё загружаются: изменения сохранятся после загрузки"
+  };
+  var words = [];
+  function TR(t) {
+    if (!s || s.uiLang !== 1 || !t) return t;
+    if (RU[t]) return RU[t];
+    return String(t).replace(/^Needs (.*)$/, function (m, a) { return "Нужно: " + (RU[a] || a); })
+      .replace(/^Reset to /, "Сбросить до ")
+      .replace(/^Not saved \((.*)\), kept until the game closes$/, "Не сохранено ($1), действует до выхода из игры")
+      .replace(/^Saved settings not loaded \((.*)\):.*$/, "Настройки не загружены ($1): изменения сохранятся после загрузки");
+  }
+  function translate() {
+    words.forEach(function (w) { if (ok(w[0])) w[0].text = TR(w[1]); });
+    if (ok(status) && statusKey) status.text = TR(statusKey.split("|")[1]);
+    resetText = "";
+    syncReset();
+    cls(panel, "HudppRu", s.uiLang === 1);
+  }
+  function langSwitch(parent) {
+    var b = segment(parent, "HudppLang", [[1, "RU"], [0, "EN"]], function (v) { set("uiLang", v); });
+    ui.uiLang = { sync: function () { cls(b[1], "HudppSelected", s.uiLang === 1); cls(b[0], "HudppSelected", s.uiLang === 0); translate(); } };
+  }
+"##;
+
+fn style_patch(data: &[u8], css: &str) -> R<Vec<u8>> {
     let mut bl = vres::blocks(data);
-    let d = &mut bl.iter_mut().find(|(k, _)| k == "DATA").ok_or("в стиле меню нет блока DATA")?.1;
+    let d = &mut bl.iter_mut().find(|(k, _)| k == "DATA").ok_or("в стиле нет блока DATA")?.1;
     // DATA стиля: crc32 текста, u16 число картинок (здесь 0), текст
     if d.len() < 6 || d[4..6] != [0, 0] {
-        return Err("неожиданный заголовок стиля меню".into());
+        return Err("неожиданный заголовок стиля".into());
     }
-    d.extend_from_slice(CSS.as_bytes());
+    d.extend_from_slice(css.as_bytes());
     let crc = crc32fast::hash(&d[6..]);
     d[..4].copy_from_slice(&crc.to_le_bytes());
     Ok(vres::container(data, &bl))
@@ -1250,6 +1460,16 @@ mod t {
         let d = vres::blocks(&menu_patch(&src).unwrap()).remove(0).1;
         assert_eq!(d[..4], crc32fast::hash(&d[6..]).to_le_bytes());
         assert!(d.ends_with(b"margin-bottom: 420px; }\n"));
+    }
+    /// на настоящем паке: VASU_TEST_HUD=hud.vpk VASU_TEST_OUT=out.vpk cargo test -- --ignored damage
+    #[test]
+    #[ignore]
+    fn damage() {
+        let mut files = vpk::read(&std::env::var("VASU_TEST_HUD").unwrap()).unwrap();
+        damage_tab(&mut files, 1, 150, true).unwrap();
+        menu_ru(&mut files, true).unwrap();
+        ammo_size(&mut files, true).unwrap();
+        vpk::write(&std::env::var("VASU_TEST_OUT").unwrap(), &files).unwrap();
     }
     #[test]
     fn text() {

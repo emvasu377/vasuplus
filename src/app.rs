@@ -11,7 +11,7 @@ use std::sync::Arc;
 
 const RESET_HINT: &str = "Всё, что поставило приложение, уберётся из игры, gameinfo.gi вернётся к состоянию до приложения.\nВсе пункты и все моды выключатся. Чужие файлы в addons не трогаются.\nИгра должна быть закрыта.";
 const SW_HINT:&str = "Включено: после «Применить» этот пункт запишется в игру.\nВыключено: пункт не ставится, в игре остаётся как без VASU+.";
-pub const TABS:&[(&str, &str)] = &[("Оптимизация", "▦"), ("Мои моды", "★"), ("Моды", "⌕"), ("Графика", "◐"), ("Журнал", "☰")];
+pub const TABS:&[(&str, &str)] = &[("Оптимизация", "▦"), ("Мои моды", "★"), ("Моды", "⌕"), ("Графика", "◐"), ("Урон", "✦"), ("Журнал", "☰")];
 
 pub enum Msg {
     Log(String),
@@ -351,11 +351,14 @@ impl Main {
             return;
         }
         ui.add_space(8.0);
-        ui.horizontal_wrapped(|ui| {
-            for p in paths {
-                shot(ui, &p, Vec2::new(360.0, 203.0));
-            }
-        });
+        let (cols, w) = grid(ui, paths.len(), 360.0);
+        for row in paths.chunks(cols) {
+            ui.horizontal(|ui| {
+                for p in row {
+                    shot(ui, p, Vec2::new(w, (w * 9.0 / 16.0).round()));
+                }
+            });
+        }
     }
     /// Кнопки прослушивания: (подпись, источник: lib-пак + путь или звук игры).
     pub fn listen(&mut self, ui: &mut Ui, items: &[(&str, Option<&str>, String)]) {
@@ -528,7 +531,7 @@ impl Main {
         self.header(root);
         egui::Panel::left("side").exact_size(190.0).resizable(false).frame(egui::Frame::new().fill(SIDE).inner_margin(Margin::symmetric(8, 6))).show(root, |ui| self.side(ui));
         egui::CentralPanel::default().frame(egui::Frame::new().fill(BG).inner_margin(Margin { left: 18, right: 8, top: 0, bottom: 0 })).show(root, |ui| {
-            if self.tab == 4 {
+            if self.tab == 5 {
                 crate::tabs::tab_log(self, ui);
                 return;
             }
@@ -546,7 +549,8 @@ impl Main {
                     0 => crate::tabs::tab_packs(self, ui),
                     1 => crate::tabs::tab_mine(self, ui),
                     2 => db::tab_db(self, ui),
-                    _ => crate::tabs::tab_gfx(self, ui),
+                    3 => crate::tabs::tab_gfx(self, ui),
+                    _ => crate::tabs::tab_damage(self, ui),
                 }
                 ui.add_space(20.0);
             });
@@ -860,4 +864,11 @@ pub fn pick_game(m: &mut Main) {
 pub fn open_dir(p: &str) {
     let _ = std::fs::create_dir_all(p);
     win::open(&p.replace('/', "\\"));
+}
+
+/// Сетка кадров: (сколько в ряду, ширина кадра). Четыре ставятся 2×2, остальное по три.
+pub fn grid(ui: &Ui, n: usize, max: f32) -> (usize, f32) {
+    let cols = if n == 4 { 2 } else { n.clamp(1, 3) };
+    let w = ((ui.available_width() - 12.0 * cols as f32) / cols as f32).floor();
+    (cols, w.clamp(120.0, max))
 }
