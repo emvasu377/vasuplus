@@ -22,6 +22,8 @@ use ui::*;
 struct Setup {
     path: String,
     link: bool,
+    /// какие моды из engine::PARTS ставить
+    parts: Vec<bool>,
     err: String,
     /// прогресс распаковки в десятых процента; None, пока не начали
     prog: Option<Arc<AtomicU64>>,
@@ -64,6 +66,11 @@ impl Setup {
             self.err = format!("Папка недоступна: {e}");
             return;
         }
+        let skip: Vec<String> = engine::PARTS.iter().zip(&self.parts).filter(|(_, on)| !**on).map(|(p, _)| p.0.to_string()).collect();
+        if let Err(e) = engine::set_skipped(&skip) {
+            self.err = format!("Папка недоступна: {e}");
+            return;
+        }
         if self.link {
             app::desktop_link();
         }
@@ -86,18 +93,30 @@ impl Setup {
         });
         ui.label(t("Здесь будут лежать моды и настройки, нужно около 1 ГБ места.", 13.0, MUT));
         ui.add_space(10.0);
-        egui::Frame::new().fill(CARD).corner_radius(egui::CornerRadius::same(8)).inner_margin(12).show(ui, |ui| {
-            ui.set_width(ui.available_width());
-            wrap(ui, "Что будет установлено (около 700 МБ):\n\
-•  Виндикта: скин Makiatto, винтовка Izanagi's Burden, звуки выстрелов, ульты и перезарядки, варианты прицела\n\
-•  Моды героев: Хейза (Kafka), Венатор (Viscount Quinn), Виолет (Tiger Slide Brush)\n\
-•  Update Mixer SFX, розовая тема HUD, полоска HP, голосовые напоминания\n\
-•  Картинки и всё нужное для вкладок «Мои моды» и «Установленные»\n\
-В игру моды попадают позже, когда вы выберете нужные и нажмёте «Применить».", 13.0, TXT);
+        // кнопка прижата к низу окна, остальное прокручивается над ней: её не вытолкнуть за край
+        ui.with_layout(egui::Layout::bottom_up(egui::Align::Max), |ui| {
+            if big_btn(ui, "Установить", ACC, ONACC).clicked() {
+                self.go(ui.ctx());
+            }
+            ui.with_layout(egui::Layout::top_down(egui::Align::Min), |ui| {
+                egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| self.form(ui));
+            });
         });
-        ui.add_space(12.0);
+    }
+
+    fn form(&mut self, ui: &mut egui::Ui) {
+        egui::Frame::new().fill(CARD).corner_radius(egui::CornerRadius::same(8)).inner_margin(12).show(ui, |ui| {
+            ui.set_width(ui.available_width() - 4.0);
+            ui.label(tb("Что установить", 14.0, TXT));
+            for ((_, label, mb, _), on) in engine::PARTS.iter().zip(&mut self.parts) {
+                ui.checkbox(on, t(format!("{label}  ·  {mb} МБ"), 13.0, TXT));
+            }
+            wrap(ui, "Всегда ставятся: сама программа, картинки, розовая тема HUD, полоска HP и небольшие моды. Пропущенное можно доставить позже во вкладке «Мои моды».", 12.0, MUT);
+        });
+        ui.add_space(10.0);
         ui.horizontal(|ui| {
-            ui.add(egui::TextEdit::singleline(&mut self.path).desired_width(400.0).font(font(14.0)).margin(egui::Margin::symmetric(6, 6)));
+            let w = (ui.available_width() - 110.0).max(200.0);
+            ui.add(egui::TextEdit::singleline(&mut self.path).desired_width(w).font(font(14.0)).margin(egui::Margin::symmetric(6, 6)));
             if btn(ui, "Обзор…").clicked() {
                 if let Some(d) = rfd::FileDialog::new().set_title(tr("Папка установки VASU+")).pick_folder() {
                     let d = d.to_string_lossy().into_owned();
@@ -108,11 +127,6 @@ impl Setup {
         ui.add_space(6.0);
         ui.checkbox(&mut self.link, t("Создать ярлык VASU+ на рабочем столе", 14.0, TXT));
         ui.label(t(self.err.clone(), 13.0, WARN));
-        ui.with_layout(egui::Layout::right_to_left(egui::Align::Min), |ui| {
-            if big_btn(ui, "Установить", ACC, ONACC).clicked() {
-                self.go(ui.ctx());
-            }
-        });
     }
 }
 
@@ -155,7 +169,7 @@ fn main() -> eframe::Result {
     let first = !Path::new(&pointer).is_file();
     let mut setup = None;
     if embedded && (first || !engine::lib_current()) {
-        setup = Some(Setup { path: home.replace('/', "\\"), link: true, err: String::new(), prog: None, done: Arc::new(Mutex::new(None)) });
+        setup = Some(Setup { path: home.replace('/', "\\"), link: true, parts: vec![true; engine::PARTS.len()], err: String::new(), prog: None, done: Arc::new(Mutex::new(None)) });
     }
     // значок вшит в exe: на первом запуске папки lib ещё нет
     let icon = image::load_from_memory(include_bytes!("../lib/icon.png")).ok().map(|i| {
@@ -163,7 +177,7 @@ fn main() -> eframe::Result {
         egui::IconData { width: i.width(), height: i.height(), rgba: i.into_raw() }
     });
     let mut vp = egui::ViewportBuilder::default().with_title(concat!("VASU+ ", env!("CARGO_PKG_VERSION"))).with_active(true);
-    vp = if setup.is_some() { vp.with_inner_size([600.0, 470.0]).with_resizable(false) } else { vp.with_inner_size([1100.0, 780.0]).with_min_inner_size([980.0, 640.0]).with_decorations(false) };
+    vp = if setup.is_some() { vp.with_inner_size([600.0, 560.0]).with_min_inner_size([520.0, 400.0]) } else { vp.with_inner_size([1100.0, 780.0]).with_min_inner_size([980.0, 640.0]).with_decorations(false) };
     if let Some(i) = icon {
         vp = vp.with_icon(i);
     }

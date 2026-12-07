@@ -909,7 +909,9 @@ pub fn my_tiles(m: &mut Main, ui: &mut Ui) {
         }
     }
     heading(ui, "Моды", "Нажмите на плитку: откроется мод с описанием и настройками. Тумблер на плитке включает мод сразу.");
-    let mut entries: Vec<Entry> = vec![Entry::Own("vin"), Entry::Own("theme"), Entry::Own("voice")];
+    let mut entries: Vec<Entry> = vec![Entry::Own("vin"), Entry::Own("haze"), Entry::Own("venator"), Entry::Own("violet"), Entry::Own("theme"), Entry::Own("voice")];
+    let skip = engine::skipped();
+    let mut add: Option<&str> = None;
     for e in m.eng.items() {
         let gb = mods::s(e, "gb");
         let g = match mods::s(e, "group") {
@@ -939,12 +941,17 @@ pub fn my_tiles(m: &mut Main, ui: &mut Ui) {
                 Entry::Own(k) => {
                     let (title, text, badge, on, img) = match *k {
                         "vin" => ("Виндикта", "Скин Makiatto, винтовка Izanagi's Burden, звуки выстрелов, перезарядки и ульты, прицел.", "Скин + звук + HUD", m.s("vin") != "off", Some(format!("{lib}/modimg/iz_0.jpg"))),
+                        "haze" => ("Хейза", "Скин и озвучка Kafka (Honkai Star Rail).", "Скин + звук", m.b("mod.haze") || m.b("mod.haze.voice"), Some(format!("{lib}/modimg/hz_0.jpg"))),
+                        "venator" => ("Венатор", "Скин Viscount Quinn, Vampire Venator.", "Скин", m.b("mod.venator"), Some(format!("{lib}/modimg/vn_0.jpg"))),
+                        "violet" => ("Виолет", "Tiger Slide Brush: тигр вместо кисти в скольжении.", "Скин", m.b("mod.violet"), Some(format!("{lib}/modimg/vt_0.jpg"))),
                         "theme" => ("Розовая тема HUD", "Патроны, дуги стамины и круги способностей в мягкой розовой гамме.", "HUD", m.b("theme"), Some(format!("{lib}/modimg/theme_1.png"))),
                         _ => ("Голосовые напоминания", "Голос заранее говорит, что скоро появится на карте. Озвучка Deadlock for Dummies.", "Звук", m.b("voice"), None),
                     };
                     let img = img.filter(|p| std::path::Path::new(p).is_file());
-                    let (o, nv) = tile(ui, w, img.as_deref(), title, text, badge, if on { "Включён" } else { "Выключено" }, Some(on));
-                    if o { open = Some(format!("own:{k}")); }
+                    let missing = skip.iter().any(|s| s == k);
+                    let (status, sw) = if missing { ("Не установлен: нажмите", None) } else { (if on { "Включён" } else { "Выключено" }, Some(on)) };
+                    let (o, nv) = tile(ui, w, img.as_deref(), title, text, badge, status, sw);
+                    if o && missing { add = Some(k); } else if o { open = Some(format!("own:{k}")); }
                     if let Some(v) = nv { acts.push((format!("own:{k}"), v)); }
                 }
                 Entry::Item(e) => {
@@ -1000,6 +1007,21 @@ pub fn my_tiles(m: &mut Main, ui: &mut Ui) {
     for key in untitled {
         fetch_title(m, &key);
     }
+    if let Some(id) = add.filter(|_| !m.busy) {
+        m.busy = true;
+        m.status = "Устанавливаю мод…".into();
+        let (id, tx, ctx) = (id.to_string(), m.tx.clone(), m.ctx.clone());
+        std::thread::spawn(move || {
+            let r = engine::add_part(&id);
+            Main::post(&tx, &ctx, move |m| {
+                m.busy = false;
+                m.status.clear();
+                if let Err(e) = r {
+                    crate::app::msg_err(&format!("Не удалось распаковать моды: {e}"));
+                }
+            });
+        });
+    }
     for (k, v) in acts {
         if let Some(id) = k.strip_prefix("item:") {
             set_item(m, id, v);
@@ -1007,6 +1029,12 @@ pub fn my_tiles(m: &mut Main, ui: &mut Ui) {
             match k.as_str() {
                 "own:vin" => m.set("vin", if v { "burden" } else { "off" }),
                 "own:theme" => m.set("theme", v),
+                "own:haze" => {
+                    m.set("mod.haze", v);
+                    m.set("mod.haze.voice", v);
+                }
+                "own:venator" => m.set("mod.venator", v),
+                "own:violet" => m.set("mod.violet", v),
                 _ => m.set("voice", v),
             }
             m.apply_builtin();
@@ -1109,7 +1137,7 @@ pub fn detail_view(m: &mut Main, ui: &mut Ui) {
     };
     if key.starts_with("own:") {
         builtin = true;
-        title = match &key[4..] { "vin" => "Виндикта", "theme" => "Розовая тема HUD", _ => "Голосовые напоминания" }.into();
+        title = match &key[4..] { "vin" => "Виндикта", "theme" => "Розовая тема HUD", "haze" => "Хейза", "venator" => "Венатор", "violet" => "Виолет", _ => "Голосовые напоминания" }.into();
     } else if let Some(f) = items.first() {
         title = if key.starts_with("grp:") { group_title(&items) } else { mods::s(f, "name").to_string() };
     } else {
@@ -1135,6 +1163,7 @@ pub fn detail_view(m: &mut Main, ui: &mut Ui) {
                     match &key[4..] {
                         "vin" => crate::tabs::vin_cards(m, ui),
                         "theme" => crate::tabs::theme_cards(m, ui),
+                        h @ ("haze" | "venator" | "violet") => crate::tabs::hero_cards(m, ui, h),
                         _ => crate::tabs::voice_cards(m, ui),
                     }
                     return;

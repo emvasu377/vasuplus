@@ -37,6 +37,8 @@ pub fn tb(s: impl Into<String>, size: f32, c: Color32) -> RichText {
 
 /// Шрифты Windows: Segoe UI (обычный и жирный) и Segoe UI Symbol для значков.
 pub fn setup_fonts(ctx: &egui::Context) {
+    // стандартные 40 точек на щелчок колеса для длинных списков медленно
+    ctx.options_mut(|o| o.input_options.line_scroll_speed = 120.0);
     let mut f = egui::FontDefinitions::default();
     let load = |p: &str| std::fs::read(p).ok();
     let w = std::env::var("WINDIR").unwrap_or("C:/Windows".into());

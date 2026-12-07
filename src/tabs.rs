@@ -1,5 +1,5 @@
-//! Вкладки «Оптимизация», «Мои моды», «Графика» и «Журнал».
-use crate::app::{open_dir, Main, Msg};
+//! Вкладки «Оптимизация», «Мои моды», «Графика» и «Урон».
+use crate::app::{Main, Msg};
 use crate::engine::{self, arr, vs};
 use crate::ui::*;
 use crate::catalog;
@@ -103,6 +103,17 @@ pub fn tab_packs(m: &mut Main, ui: &mut Ui) {
     let (base, opt) = (arr(&p, "base"), arr(&p, "option"));
     let (hud, gi) = (find(base, "hud"), find(base, "gameinfo"));
     m.banner(ui, "Оптимизация", "Настройки взяты из паков CompLock (deadlockconfig.com): HUD++, исправления движка, урезанные эффекты и физика. Чем выше пункт в списке, тем он важнее. Прирост FPS считается по данным того же сайта.");
+    if btn(ui, "Обновить данные паков").clicked() {
+        let (mut eng, tx, ctx) = (m.eng.clone(), m.tx.clone(), m.ctx.clone());
+        std::thread::spawn(move || {
+            let s = match eng.refresh_pack() {
+                Ok(()) => "данные паков обновлены с сайта; перезапустите приложение, чтобы новые пункты появились в списке".to_string(),
+                Err(e) => format!("не удалось обновить данные паков: {e}"),
+            };
+            let _ = tx.send(Msg::Log(s));
+            ctx.request_repaint();
+        });
+    }
     // --- HUD++ ---
     heading(ui, "HUD++", "Чище и легче HUD. Автор: HoppCX и jcStani");
     m.card(ui, Card::new("Общий режим", "Четыре кнопки выставляют пункты ниже сразу; поменяете пункт руками, режим станет «Свой». Что входит всегда:")
@@ -398,6 +409,24 @@ pub fn vin_cards(m: &mut Main, ui: &mut Ui) {
     });
 }
 
+pub fn hero_cards(m: &mut Main, ui: &mut Ui, hero: &str) {
+    if hero == "haze" {
+    m.card(ui, Card::new("Хейза: скин", "Kafka as Haze (Honkai Star Rail), автор Mitzubishii: модель, портреты, иконки способностей. Файл pak16."), Some("mod.haze"),
+        |m, ui, r| if !r { m.shots(ui, "hz") });
+    m.card(ui, Card::new("Хейза: озвучка", "Реплики Хейзы голосом Kafka (больше 600 звуков). Работает отдельно от скина. Файл pak17."), Some("mod.haze.voice"), |m, ui, r| if !r {
+        let it: Vec<(&str, Option<&str>, String)> = [("Злость", "angry_01"), ("Осторожно", "be_careful_01"), ("Чудом выжил", "close_call_01"), ("Тревога", "concerned_01")]
+            .iter().map(|(n, k)| (*n, Some("haze_voice.vpk"), format!("sounds/vo/haze/haze_{k}.vsnd_c"))).collect();
+        m.listen(ui, &it);
+    });
+    } else if hero == "venator" {
+    m.card(ui, Card::new("Венатор: скин", "Viscount Quinn, Vampire Venator: модель, эффекты способностей, портреты. Файл pak18."), Some("mod.venator"),
+        |m, ui, r| if !r { m.shots(ui, "vn") });
+    } else {
+    m.card(ui, Card::new("Виолет: мод", "Tiger over Violet Slide Brush: тигр вместо кисти в скольжении Виолет, эффекты кисти. Файл pak19."), Some("mod.violet"),
+        |m, ui, r| if !r { m.shots(ui, "vt") });
+    }
+}
+
 pub fn theme_cards(m: &mut Main, ui: &mut Ui) {
     heading(ui, "HUD", "Поверх HUD++ из CompLock");
     m.card(ui, Card::new("Розовая тема", "Крупные патроны, дуги стамины и круги способностей в мягкой розовой гамме. Заменяет несколько файлов стилей HUD (5 штук), \
@@ -456,44 +485,4 @@ pub fn tab_gfx(m: &mut Main, ui: &mut Ui) {
     ui.painter().rect_filled(egui::Rect::from_min_size(r.min, Vec2::new(r.width() * (load / 100.0).clamp(0.0, 1.0) as f32, 10.0)), 0.0, col);
     ui.add_space(4.0);
     wrap(ui, "Нагрузка условная: считается по весам настроек, не по замерам. Значения уровней подобраны по умолчаниям игры; если игра не принимает значение, она берёт своё.", 12.0, MUT);
-}
-
-pub fn tab_log(m: &mut Main, ui: &mut Ui) {
-    ui.add_space(14.0);
-    ui.horizontal_wrapped(|ui| {
-        if btn(ui, "Папка addons").clicked() {
-            open_dir(&m.eng.addons);
-        }
-        if btn(ui, "Резервные копии").clicked() {
-            open_dir(&format!("{}/backup", engine::data()));
-        }
-        if btn(ui, "Обновить данные паков").clicked() {
-            let (mut eng, tx, ctx) = (m.eng.clone(), m.tx.clone(), m.ctx.clone());
-            std::thread::spawn(move || {
-                let s = match eng.refresh_pack() {
-                    Ok(()) => "данные паков обновлены с сайта; перезапустите приложение, чтобы новые пункты появились в списке".to_string(),
-                    Err(e) => format!("не удалось обновить данные паков: {e}"),
-                };
-                let _ = tx.send(Msg::Log(s));
-                ctx.request_repaint();
-            });
-        }
-        if btn(ui, "Папка игры…").clicked() {
-            crate::app::pick_game(m);
-        }
-        if btn(ui, "Убрать всё, что поставило приложение").clicked() {
-            crate::app::ask("Убрать всё?", "Убрать все паки и моды, которые поставило приложение, и вернуть gameinfo.gi? Чужие моды не трогаются.", crate::app::Act::RemoveAll);
-        }
-    });
-    ui.add_space(8.0);
-    egui::Frame::new().fill(SIDE).corner_radius(CornerRadius::same(8)).inner_margin(12).show(ui, |ui| {
-        ui.set_min_size(ui.available_size() - Vec2::new(0.0, 14.0));
-        egui::ScrollArea::vertical().auto_shrink([false, false]).stick_to_bottom(true).show(ui, |ui| {
-            ui.with_layout(Layout::top_down(Align::Min), |ui| {
-                for l in &m.log {
-                    ui.add(egui::Label::new(egui::RichText::new(tr(l)).monospace().size(13.0).color(TXT)).wrap());
-                }
-            });
-        });
-    });
 }

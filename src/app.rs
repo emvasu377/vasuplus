@@ -11,7 +11,7 @@ use std::sync::Arc;
 
 const RESET_HINT: &str = "Всё, что поставило приложение, уберётся из игры, gameinfo.gi вернётся к состоянию до приложения.\nВсе пункты и все моды выключатся. Чужие файлы в addons не трогаются.\nИгра должна быть закрыта.";
 const SW_HINT:&str = "Включено: после «Применить» этот пункт запишется в игру.\nВыключено: пункт не ставится, в игре остаётся как без VASU+.";
-pub const TABS:&[(&str, &str)] = &[("Оптимизация", "▦"), ("Мои моды", "★"), ("Моды", "⌕"), ("Графика", "◐"), ("Урон", "✦"), ("Журнал", "☰")];
+pub const TABS:&[(&str, &str)] = &[("Оптимизация", "▦"), ("Мои моды", "★"), ("Моды", "⌕"), ("Графика", "◐"), ("Урон", "✦")];
 
 pub enum Msg {
     Log(String),
@@ -61,7 +61,6 @@ pub struct Main {
     pub busy: bool,
     pub status: String,
     pub prog: f32,
-    pub log: Vec<String>,
     pub tx: Sender<Msg>,
     rx: Receiver<Msg>,
     pub running: Arc<AtomicBool>,
@@ -125,6 +124,17 @@ impl Main {
                 sel.insert(k, v);
             }
         }
+        for id in engine::skipped() {
+            match id.as_str() {
+                "vin" => { sel.insert("vin".into(), "off".into()); }
+                "voice" => { sel.insert("voice".into(), false.into()); }
+                h => {
+                    for (k, ..) in engine::HERO_MODS.iter().filter(|x| x.0.split('.').nth(1) == Some(h)) {
+                        sel.insert(k.to_string(), false.into());
+                    }
+                }
+            }
+        }
         let (tx, rx) = channel();
         let running = Arc::new(AtomicBool::new(false));
         {
@@ -139,7 +149,7 @@ impl Main {
             });
         }
         let tex = Tex { side_logo: blended(ctx, 176, SIDE, 1.0), banner_logo: blended(ctx, 128, BG, 0.5), wordmark: wordmark(ctx) };
-        let mut m = Main { eng, sel, tab: 0, busy: false, status: String::new(), prog: 0.0, log: vec![], tx, rx, running, tex, bufs: HashMap::new(),
+        let mut m = Main { eng, sel, tab: 0, busy: false, status: String::new(), prog: 0.0, tx, rx, running, tex, bufs: HashMap::new(),
             db: db::Db::default(), mods_ver: 0, conf: HashMap::new(), conf_ver: u64::MAX, ctx: ctx.clone(), asked: false, detail: None, update: None };
         {
             let (tx, ctx) = (m.tx.clone(), ctx.clone());
@@ -445,7 +455,7 @@ impl Main {
             return;
         }
         if self.eng.game.is_none() {
-            msg_err("Папка Deadlock не найдена. Откройте «Журнал» → «Папка игры…».");
+            msg_err("Папка Deadlock не найдена. Нажмите на надпись под логотипом, чтобы указать её.");
             return;
         }
         self.busy = true;
@@ -471,10 +481,7 @@ impl Main {
     fn poll(&mut self) {
         while let Ok(m) = self.rx.try_recv() {
             match m {
-                Msg::Log(s) => {
-                    self.status = s.clone();
-                    self.log.push(s);
-                }
+                Msg::Log(s) => self.status = s,
                 Msg::Prog(s, f) => {
                     self.status = s;
                     self.prog = f;
@@ -494,7 +501,6 @@ impl Main {
                             self.status.clear();
                         }
                         Err(e) => {
-                            self.log.push(format!("ОШИБКА: {e}"));
                             msg_err(&e);
                         }
                     }
@@ -531,10 +537,6 @@ impl Main {
         self.header(root);
         egui::Panel::left("side").exact_size(190.0).resizable(false).frame(egui::Frame::new().fill(SIDE).inner_margin(Margin::symmetric(8, 6))).show(root, |ui| self.side(ui));
         egui::CentralPanel::default().frame(egui::Frame::new().fill(BG).inner_margin(Margin { left: 18, right: 8, top: 0, bottom: 0 })).show(root, |ui| {
-            if self.tab == 5 {
-                crate::tabs::tab_log(self, ui);
-                return;
-            }
             if self.db.page_open(self.tab) {
                 db::page_view(self, ui);
                 return;
@@ -639,14 +641,15 @@ impl Main {
                         ui.add(egui::Button::new(tb(text, 14.0, fg)).fill(bg).stroke(egui::Stroke::NONE).corner_radius(CornerRadius::same(10)))
                     }).inner.on_hover_cursor(egui::CursorIcon::PointingHand)
                 };
-                let (label, fg, bg) = if busy { ("Идёт установка…", MUT, CARD2) } else { ("Применить", ACCT, hex(0x2b1824)) };
-                apply = chip(ui, label, fg, if busy { bg } else { Color32::TRANSPARENT }).clicked() && !busy;
+                // залитая кнопка напоминает, что выбор ещё не в игре
+                let (label, fg, bg) = if busy { ("Идёт установка…", MUT, CARD2) } else if pc == WARN { ("Применить", ONACC, ACC) } else { ("Применить", ACCT, Color32::TRANSPARENT) };
+                apply = chip(ui, label, fg, bg).clicked() && !busy;
                 if on && !busy {
                     chip(ui, "● Игра запущена", WARN, hex(0x2b2314));
                 } else if ready {
                     go = chip(ui, "▶ Запустить Deadlock", GOOD, Color32::TRANSPARENT).clicked();
                 }
-                if !busy && !on {
+                if !busy && !on && self.eng.game.is_some() {
                     ui.add_space(6.0);
                     ui.label(t(if ready { "Готово" } else { &p }, 12.0, if ready { GOOD } else { pc }));
                 }
@@ -679,7 +682,7 @@ impl Main {
             }
             ui.add_space(2.0);
         }
-        // «Сбросить» под «Журналом»: при наведении предупреждение, при нажатии подтверждение
+        // «Сбросить» под вкладками: при наведении предупреждение, при нажатии подтверждение
         let (r, resp) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 42.0), Sense::click());
         if resp.hovered() {
             ui.painter().rect_filled(r, CornerRadius::same(14), hex(0x2a1418));
@@ -752,7 +755,6 @@ fn resize_edges(ctx: &egui::Context) {
 #[derive(Clone, Copy)]
 pub enum Act {
     Reset,
-    RemoveAll,
 }
 /// Окно внутри приложения: (заголовок, текст, действие; None — просто «Понятно»).
 static DLG: std::sync::Mutex<Option<(String, String, Option<Act>)>> = std::sync::Mutex::new(None);
@@ -805,26 +807,10 @@ impl Main {
         }
         match run {
             Some(Act::Reset) => self.reset_all(),
-            Some(Act::RemoveAll) => self.remove_all(),
             None => {}
         }
     }
 
-    pub fn remove_all(&mut self) {
-        let tx = self.tx.clone();
-        let log = move |s: String| {
-            let _ = tx.send(Msg::Log(s));
-        };
-        match self.eng.remove_all(&log) {
-            Ok(()) => {
-                if let Some(o) = self.eng.state.as_object_mut() {
-                    o.remove("applied");
-                }
-                self.eng.save();
-            }
-            Err(e) => msg_err(&e),
-        }
-    }
 }
 
 /// «RU · EN»: выбранный язык розовый, клик по другому переключает и запоминает.
@@ -859,11 +845,6 @@ pub fn pick_game(m: &mut Main) {
     m.eng.set_game(Some(g), steam);
     m.eng.seed_mods();
     m.mods_changed();
-}
-
-pub fn open_dir(p: &str) {
-    let _ = std::fs::create_dir_all(p);
-    win::open(&p.replace('/', "\\"));
 }
 
 /// Сетка кадров: (сколько в ряду, ширина кадра). Четыре ставятся 2×2, остальное по три.

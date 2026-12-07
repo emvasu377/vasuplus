@@ -83,6 +83,38 @@ pub fn lib_current() -> bool {
     fs::read_to_string(format!("{}/.sig", lib())).map(|s| s == exe_sig()).unwrap_or(false)
 }
 
+/// моды, которые можно не ставить: id, подпись, МБ, начала имён файлов в lib
+pub const PARTS: &[(&str, &str, u32, &[&str])] = &[
+    ("vin", "Виндикта: скины, звуки выстрелов, прицелы", 322, &["vin_"]),
+    ("haze", "Хейза (Kafka): скин и озвучка", 62, &["haze_"]),
+    ("venator", "Венатор (Viscount Quinn): скин", 114, &["venator"]),
+    ("violet", "Виолет (Tiger Slide Brush)", 17, &["violet"]),
+    ("voice", "Голосовые напоминания о таймерах", 21, &["voice_"]),
+];
+
+fn part_of(name: &str) -> Option<&'static str> {
+    PARTS.iter().find(|p| p.3.iter().any(|pre| name.starts_with(pre))).map(|p| p.0)
+}
+
+fn skip_file() -> String {
+    format!("{}/skip.txt", with(|p| p.home.clone()))
+}
+
+/// От каких модов отказались при установке (переживает обновления).
+pub fn skipped() -> Vec<String> {
+    fs::read_to_string(skip_file()).unwrap_or_default().split_whitespace().map(String::from).collect()
+}
+
+pub fn set_skipped(ids: &[String]) -> R<()> {
+    fs::write(skip_file(), ids.join("\n")).map_err(|e| e.to_string())
+}
+
+/// Доставить мод, от которого отказались при установке.
+pub fn add_part(id: &str) -> R<()> {
+    extract(&lib(), &|n| part_of(n) == Some(id), &|_, _| {})?;
+    set_skipped(&skipped().into_iter().filter(|x| x != id).collect::<Vec<_>>())
+}
+
 /// Распаковывает вшитый в exe zip (в хвосте файла) в LIB.
 pub fn ensure_lib(progress: &dyn Fn(u64, u64)) -> R<bool> {
     if !with(|p| p.embedded) || lib_current() {
@@ -91,9 +123,22 @@ pub fn ensure_lib(progress: &dyn Fn(u64, u64)) -> R<bool> {
     let lib = lib();
     let tmp = format!("{lib}.new");
     let _ = fs::remove_dir_all(&tmp);
+    let skip = skipped();
+    extract(&tmp, &|n| part_of(n).is_none_or(|p| !skip.iter().any(|s| s == p)), progress)?;
+    fs::write(format!("{tmp}/.sig"), exe_sig()).map_err(|e| e.to_string())?;
+    let _ = fs::remove_dir_all(&lib);
+    fs::rename(&tmp, &lib).map_err(|e| e.to_string())?;
+    Ok(true)
+}
+
+fn extract(dir: &str, want: &dyn Fn(&str) -> bool, progress: &dyn Fn(u64, u64)) -> R<()> {
+    // эти два пака в сборке лежат, но приложение их не читает
+    const UNUSED: &[&str] = &["makiatto.vpk", "izanagi_burden.vpk"];
     let f = fs::File::open(exe()).map_err(|e| e.to_string())?;
     let mut z = zip::ZipArchive::new(f).map_err(|e| format!("в exe нет вшитых модов: {e}"))?;
-    let total: u64 = (0..z.len()).filter_map(|i| z.by_index_raw(i).ok().map(|f| f.size())).sum::<u64>().max(1);
+    let rel_of = |n: &str| n.replace('\\', "/").split_once('/').map(|x| x.1.to_string()).unwrap_or_else(|| n.to_string());
+    let pick = |rel: &str| !rel.contains("..") && !UNUSED.contains(&rel) && want(rel);
+    let total: u64 = (0..z.len()).filter_map(|i| z.by_index_raw(i).ok().and_then(|f| f.name().ok().filter(|n| pick(&rel_of(n))).map(|_| f.size()))).sum::<u64>().max(1);
     let mut done = 0u64;
     let mut buf = vec![0u8; 1 << 20];
     for i in 0..z.len() {
@@ -101,12 +146,11 @@ pub fn ensure_lib(progress: &dyn Fn(u64, u64)) -> R<bool> {
         if zf.is_dir() {
             continue;
         }
-        let name = zf.name().map(|c| c.replace('\\', "/")).unwrap_or_default();
-        let rel = name.split_once('/').map(|x| x.1).unwrap_or(&name).to_string();
-        if rel.contains("..") {
+        let rel = rel_of(&zf.name().map(|c| c.to_string()).unwrap_or_default());
+        if !pick(&rel) {
             continue;
         }
-        let dst = format!("{tmp}/{rel}");
+        let dst = format!("{dir}/{rel}");
         if let Some(d) = Path::new(&dst).parent() {
             fs::create_dir_all(d).map_err(|e| e.to_string())?;
         }
@@ -121,10 +165,7 @@ pub fn ensure_lib(progress: &dyn Fn(u64, u64)) -> R<bool> {
             progress(done, total);
         }
     }
-    fs::write(format!("{tmp}/.sig"), exe_sig()).map_err(|e| e.to_string())?;
-    let _ = fs::remove_dir_all(&lib);
-    fs::rename(&tmp, &lib).map_err(|e| e.to_string())?;
-    Ok(true)
+    Ok(())
 }
 
 // ---- данные ----
