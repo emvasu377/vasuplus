@@ -4,6 +4,8 @@
 
 Программа для Windows, которая ставит оптимизацию и моды для Deadlock.
 
+*A Windows app that boosts FPS and installs mods for Deadlock. [Read in English](#english).*
+
 ## [⬇ СКАЧАТЬ VASU+.exe](https://github.com/emvasu377/vasuplus/releases/latest/download/VASU%2B.exe)
 
 1. Скачайте файл по ссылке выше (около 280 МБ).
@@ -75,7 +77,14 @@ VASU+ is a Windows app that installs performance tweaks and mods for Deadlock.
 
 If Windows shows "Windows protected your PC", click **More info → Run anyway**. This happens with any app that has no paid code signature.
 
-**Features:** FPS optimization from the CompLock packs (deadlockconfig.com), custom mods (Vindicta skin and sounds, pink HUD, HP bar, voice timer reminders), one-click GameBanana mod browser, your own `.vpk`/`.zip`/`.rar`/`.7z` mods with automatic conflict fixing, graphics presets, damage number settings, and a Reset button that restores the defaults.
+### What it does
+
+- **Optimization.** Settings from the CompLock packs (deadlockconfig.com): the HUD++ interface, engine fixes, reduced effects and physics, field of view. FPS gain estimates come from the same site.
+- **My mods.** Vindicta skin, sounds and crosshair, hero mods, pink HUD theme, health bar styles, voice reminders for map timers.
+- **Mods.** GameBanana catalog with one-click install. You can also add your own `.vpk`, `.zip`, `.rar` or `.7z` mods: parts of a mod can be toggled separately and file conflicts are fixed automatically.
+- **Damage.** Look and size of damage numbers, with or without animation.
+- **Graphics.** Edits `video.txt` and offers ready presets.
+- **Reset** restores all settings to the defaults.
 
 ### Screenshots
 
