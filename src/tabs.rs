@@ -146,11 +146,11 @@ pub fn tab_packs(m: &mut Main, ui: &mut Ui) {
             }
         });
     }
-    m.card(ui, Card::new("Белая вспышка врага при попадании", "Модель врага вспыхивает белым от пуль, хедшотов и спирита. В самой игре такого нет: это даёт встроенный мод VASU+ Glow. Включите его, чтобы вспышка появилась; выключите, чтобы убрать (вместе с ним уйдёт и розово-фиолетовая обводка). В игру попадает после «Применить».").indent(24.0), None, |m, ui, r| {
+    m.card(ui, Card::new("Белая вспышка врага при попадании", "Модель врага вспыхивает белым от пуль, хедшотов и спирита. В самой игре такого нет: это даёт встроенный мод VASU+ Hit Flash. Включите его, чтобы вспышка появилась; выключите, чтобы убрать. В игру попадает после «Применить».").indent(24.0), None, |m, ui, r| {
         if !r {
             return;
         }
-        let glow = |e: &serde_json::Value| crate::mods::s(e, "name") == "VASU+ Glow";
+        let glow = |e: &serde_json::Value| crate::mods::s(e, "name") == "VASU+ Hit Flash";
         let mut on = m.eng.items().iter().any(|e| glow(e) && crate::mods::enabled(e));
         if switch(ui, &mut on) {
             for e in m.eng.items_mut().iter_mut().filter(|e| glow(e)) {
@@ -342,8 +342,13 @@ pub fn tab_damage(m: &mut Main, ui: &mut Ui) {
 }
 
 pub fn tab_mine(m: &mut Main, ui: &mut Ui) {
-    m.banner(ui, "Мои моды", "Всё, что сделано руками: скин и звуки Виндикты, розовая тема HUD, голосовые напоминания. Ниже все скачанные и добавленные моды.");
-    crate::db::my_tiles(m, ui);
+    m.banner(ui, "Мои моды", "Всё, что скачано во вкладке «Моды» и добавлено вручную.");
+    crate::db::my_tiles(m, ui, false);
+}
+
+pub fn tab_emvasu(m: &mut Main, ui: &mut Ui) {
+    m.banner(ui, "EMVASU mods", "Набор VASU+: Виндикта и скины героев, Custom HUD colors, голосовые напоминания, обводка и вспышка врагов, Better Builds, Deadlock PLUS, Show Rank.");
+    crate::db::my_tiles(m, ui, true);
 }
 
 pub fn vin_cards(m: &mut Main, ui: &mut Ui) {
@@ -429,8 +434,20 @@ pub fn hero_cards(m: &mut Main, ui: &mut Ui, hero: &str) {
 
 pub fn theme_cards(m: &mut Main, ui: &mut Ui) {
     heading(ui, "HUD", "Поверх HUD++ из CompLock");
-    m.card(ui, Card::new("Розовая тема", "Крупные патроны, дуги стамины и круги способностей в мягкой розовой гамме. Заменяет несколько файлов стилей HUD (5 штук), \
+    m.card(ui, Card::new("Custom HUD colors", "Крупные патроны, дуги стамины и круги способностей в мягкой гамме, цвета можно выбрать свои. Заменяет несколько файлов стилей HUD, \
 работает вместе с HUD++ и без него."), Some("theme"), |m, ui, r| if !r { m.shots(ui, "theme") });
+    if !m.b("theme") {
+        return;
+    }
+    for (key, label) in [("theme.abil", "Цвет способностей"), ("theme.stam", "Цвет стамины"), ("theme.ammo", "Цвет патронов"), ("theme.points", "Цвет прокачки способностей")] {
+        m.card(ui, Card::new(label, "").indent(28.0), None, |m, ui, r| if r {
+            let c = egui::Color32::from_hex(&m.s(key)).unwrap_or(egui::Color32::from_rgb(255, 158, 192));
+            let mut rgb = [c.r(), c.g(), c.b()];
+            if egui::color_picker::color_edit_button_srgb(ui, &mut rgb).changed() {
+                m.set(key, format!("#{:02x}{:02x}{:02x}", rgb[0], rgb[1], rgb[2]));
+            }
+        });
+    }
 }
 
 pub fn voice_cards(m: &mut Main, ui: &mut Ui) {

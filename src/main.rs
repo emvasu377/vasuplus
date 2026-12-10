@@ -7,6 +7,7 @@ mod db;
 mod engine;
 mod i18n;
 mod mods;
+mod ru;
 mod tabs;
 mod ui;
 mod vpk;
@@ -24,6 +25,8 @@ struct Setup {
     link: bool,
     /// какие моды из engine::PARTS ставить
     parts: Vec<bool>,
+    /// какие моды из engine::EXTRAS поставить сразу
+    extras: Vec<bool>,
     err: String,
     /// прогресс распаковки в десятых процента; None, пока не начали
     prog: Option<Arc<AtomicU64>>,
@@ -71,6 +74,11 @@ impl Setup {
             self.err = format!("Папка недоступна: {e}");
             return;
         }
+        let extras: Vec<String> = engine::EXTRAS.iter().zip(&self.extras).filter(|(_, on)| **on).map(|(x, _)| x.to_string()).collect();
+        if let Err(e) = engine::set_extras(&extras) {
+            self.err = format!("Папка недоступна: {e}");
+            return;
+        }
         if self.link {
             app::desktop_link();
         }
@@ -111,7 +119,16 @@ impl Setup {
             for ((_, label, mb, _), on) in engine::PARTS.iter().zip(&mut self.parts) {
                 ui.checkbox(on, t(format!("{label}  ·  {mb} МБ"), 13.0, TXT));
             }
-            wrap(ui, "Всегда ставятся: сама программа, картинки, розовая тема HUD, полоска HP и небольшие моды. Пропущенное можно доставить позже во вкладке «Мои моды».", 12.0, MUT);
+            wrap(ui, "Всегда ставятся: сама программа, картинки, Custom HUD colors, полоска HP и небольшие моды. Пропущенное можно доставить позже во вкладке «Мои моды».", 12.0, MUT);
+        });
+        ui.add_space(10.0);
+        egui::Frame::new().fill(CARD).corner_radius(egui::CornerRadius::same(8)).inner_margin(12).show(ui, |ui| {
+            ui.set_width(ui.available_width() - 4.0);
+            ui.label(tb("Поставить мои моды", 14.0, TXT));
+            for (name, on) in engine::EXTRAS.iter().zip(&mut self.extras) {
+                ui.checkbox(on, t(name.to_string(), 13.0, TXT));
+            }
+            wrap(ui, "Все они уже внутри программы. В игру попадут после «Применить».", 12.0, MUT);
         });
         ui.add_space(10.0);
         ui.horizontal(|ui| {
@@ -169,7 +186,7 @@ fn main() -> eframe::Result {
     let first = !Path::new(&pointer).is_file();
     let mut setup = None;
     if embedded && (first || !engine::lib_current()) {
-        setup = Some(Setup { path: home.replace('/', "\\"), link: true, parts: vec![true; engine::PARTS.len()], err: String::new(), prog: None, done: Arc::new(Mutex::new(None)) });
+        setup = Some(Setup { path: home.replace('/', "\\"), link: true, parts: vec![true; engine::PARTS.len()], extras: vec![true; engine::EXTRAS.len()], err: String::new(), prog: None, done: Arc::new(Mutex::new(None)) });
     }
     // значок вшит в exe: на первом запуске папки lib ещё нет
     let icon = image::load_from_memory(include_bytes!("../lib/icon.png")).ok().map(|i| {
@@ -177,7 +194,7 @@ fn main() -> eframe::Result {
         egui::IconData { width: i.width(), height: i.height(), rgba: i.into_raw() }
     });
     let mut vp = egui::ViewportBuilder::default().with_title(concat!("VASU+ ", env!("CARGO_PKG_VERSION"))).with_active(true);
-    vp = if setup.is_some() { vp.with_inner_size([600.0, 560.0]).with_min_inner_size([520.0, 400.0]) } else { vp.with_inner_size([1100.0, 780.0]).with_min_inner_size([980.0, 640.0]).with_decorations(false) };
+    vp = if setup.is_some() { vp.with_inner_size([600.0, 720.0]).with_min_inner_size([520.0, 400.0]) } else { vp.with_inner_size([1100.0, 780.0]).with_min_inner_size([980.0, 640.0]).with_decorations(false) };
     if let Some(i) = icon {
         vp = vp.with_icon(i);
     }

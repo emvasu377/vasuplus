@@ -1,0 +1,986 @@
+Video Presets	Готовые настройки графики
+Ultra performance	Максимум FPS
+Performance	Больше FPS
+Other Video	Остальное по картинке
+Textures and render	Текстуры и чёткость
+Lighting and shadows	Свет и тени
+Effects and particles	Эффекты, дым и искры
+Readability	Чтобы лучше видеть
+Hit marker	Отметка попадания
+Nameplates	Полоски над героями
+Glow and outline	Подсветка и контуры
+Engine	Игровой движок
+Engine tuning, custom	Тонкие настройки (для опытных)
+Gameplay	Игра
+Interface	Меню и экран
+Audio effects	Звуковые эффекты
+HUD	Элементы на экране
+Texture blur extended	Мыльность текстур (шире предел)
+Render scale extended	Разрешение картинки (шире предел)
+Texture filtering	Чёткость текстур под углом
+Texture resolution cap	Максимальный размер текстур
+Texture memory pool	Видеопамять под текстуры
+Dynamic texture budget	Память под текстуры подстраивается сама
+Budget threshold	Когда начинать экономить память
+Budget check interval	Как часто проверять память
+Pool shrink rate	Как быстро освобождать память
+Load top mips up front	Сразу грузить чёткие текстуры
+Prop draw distance	Как далеко видно мелкие предметы
+Grass fade start	С какого расстояния редеет трава
+Grass fade end	Где трава пропадает совсем
+Distance field AO	Мягкие тени вдали
+Sun shadow cascades	Качество теней от солнца
+Viewmodel shadows	Тени на ваших руках и оружии
+Shadows from lamps	Тени от фонарей и ламп
+Dynamic shadow resolution	Чёткость теней движущихся объектов
+Lamp shadow map scale	Чёткость теней от ламп
+Screen space ambient occlusion	Затенение в углах и щелях
+Lightmap detail	Детальность освещения
+Directional lightmaps	Объёмное освещение стен
+SSAO blur	Смягчение теней в углах
+HDR fog textures	Более красивый туман
+Animate drop shadows	Движение простых теней
+No particle lights	Эффекты не подсвечивают всё вокруг
+Particle detail	Детальность дыма и искр
+Effect fallback: base	Упрощение эффектов: начальный уровень
+Effect fallback: multiplier	Упрощение эффектов: насколько сильно
+Own bullet tracers	Следы своих пуль
+Disable entity color correction	Не менять цвета объектов
+Impact effects	Эффекты от попаданий
+Translucent ropes	Прозрачные канаты
+Rope collision	Канаты задевают предметы
+Rope smoothness	Плавность канатов
+Rope wind distance	До какого расстояния канаты качаются
+Wind strength	Сила ветра
+Wind resolution	Подробность ветра
+Smooth wind	Плавный ветер
+Redirect static object shadows	Упрощённые тени неподвижных объектов
+Redirect animated verts	Ускоренный расчёт анимаций
+Translucent sun shadows	Тени от стекла и прозрачных вещей
+Foliage sun shadows	Тени от листьев
+Precomputed light shadows	Готовые тени вместо расчётных
+Time-sliced shadow resize	Менять качество теней постепенно
+Instanced motion vectors	Учёт движения одинаковых объектов
+Dithered LOD transitions	Мягкая смена детализации вдали
+Shadow cross-material batching	Рисовать тени пачками (быстрее)
+Single display list per layer	Меньше списков отрисовки (быстрее)
+Shadow bias override	Своя поправка теней
+GPU memory budget model	Как считать видеопамять
+Strip invisible objects	Не рисовать то, чего не видно
+Queue render views early	Готовить кадр заранее
+Impact decal orientation	Поворот следов от пуль
+Limit particle job time	Не тратить много времени на эффекты
+Late particle job sync	Досчитывать эффекты позже
+Particles on render frames	Обновлять эффекты каждый кадр
+Box shadow comp layer	Тени окошек меню отдельным слоем
+Disable descendant filtering	Без фильтров внутри меню
+Disable UI render target cache	Не запоминать картинку меню
+RT dynamic BLAS	Лучи: двигающиеся объекты
+RT default hitgroup	Лучи: общий тип поверхности
+Backface bias	Поправка света на обратной стороне
+Shadow atlas width	Ширина холста теней
+Shadow atlas height	Высота холста теней
+Cascade size override	Свой размер зоны теней
+Cascade cross fade	Плавный переход между зонами теней
+Cascade distance fade	Где тени начинают пропадать
+Sun bulb radius	Мягкость теней от солнца
+Static cascade count	Сколько зон с готовыми тенями
+Screen size LOD scale	Когда упрощать мелкие объекты
+Instanced LOD bias	Упрощение одинаковых объектов
+Instanced shadow LOD bias	Упрощение их теней
+Dithered LOD amount	Мягкость смены детализации
+Clutter full size	Мелочь видна целиком от размера
+Clutter none size	Мелочь пропадает при размере
+AO proxy cull distance	Дальность упрощённого затенения
+Decal grazing cutoff	Убирать следы, видимые сбоку
+Decal grazing variance	Разброс для следов сбоку
+Particle texture layers	Слои картинок в эффектах
+Shadow depth bias	Поправка теней (против ряби)
+Sun slope bias	Поправка теней на склонах
+Cascade cull threshold	Отбрасывать мелкие тени вдали
+Dynamic shadow size	Размер теней движущихся объектов
+Dynamic shadow step	Шаг изменения этих теней
+Skin scattering samples	Мягкость света на коже
+Cubemap normalize cap	Предел яркости отражений
+Cubemap normalize start	Начало ограничения отражений
+Instanced size cull bias	Скрывать мелкие одинаковые объекты
+Instanced shadow cull bias	Скрывать их мелкие тени
+Layer batch threshold	Склеивать слои при отрисовке
+Fullsort batch threshold	Порог сортировки при отрисовке
+Framebuffer copies	Копии готового кадра
+Constant shadow bias	Общая поправка теней
+Slope shadow bias	Поправка теней на наклонных местах
+AO proxy min distance	Ближняя граница упрощённого затенения
+AO box proxy min distance	То же для коробчатых объектов
+AO proxy ambient	Яркость упрощённого затенения
+Particle size cull	Не рисовать мелкие искры
+UI comp layer min size	Мин. размер слоя меню
+UI clear on restore	Очищать меню после сворачивания
+RT texture resolution	Лучи: чёткость текстур
+Frame sync	Синхронизация кадров
+Low latency sleep after tick	Пауза для снижения задержки
+Unfocused sleep	Экономия, когда игра свёрнута
+Highest hero model detail	Герои всегда в лучшем качестве
+Ragdoll limit	Сколько тел может падать сразу
+Grass quality	Качество травы
+Alien blood	Кровь пришельцев
+Alien gibs	Куски пришельцев
+Human gibs	Куски людей
+Hair ambient occlusion	Тени внутри причёски
+Hair translucency	Свет сквозь волосы
+Hair shadows	Тени от волос
+Character decal resolution	Чёткость следов на героях
+Facial animation	Мимика лиц
+Smooth morph lighting	Плавный свет на лицах
+HUD layout	Расположение элементов на экране
+Collapsed HUD	Свёрнутые панели
+Classic health bars	Старые полоски здоровья
+Investment display	Показ вложенных душ
+Game default	Как в игре
+Old bars	Старые полоски
+Side stats	Характеристики сбоку
+Buffs and debuffs	Усиления и ослабления
+Debuffs center	Ослабления по центру
+Buffs center	Усиления по центру
+Ultimate timers	Таймеры ультимейтов
+Ult timer minutes	Таймер ульты в минутах
+Remaining cast time	Сколько осталось до конца применения
+Cast failed text	Надпись «не получилось применить»
+Disabled abilities	Выключенные способности
+Cosmetic ability slot	Слот способности-украшения
+District name	Название района карты
+Damage number size	Размер цифр урона
+Damage number offset: horizontal	Цифры урона: левее или правее
+Damage number offset: vertical	Цифры урона: выше или ниже
+Per-hit damage numbers	Цифры за каждый удар
+Trooper damage numbers	Цифры урона по крипам
+In-combat marker	Значок «в бою»
+Top-bar player names	Ники игроков вверху экрана
+Tab only	Только когда нажат Tab
+Zip-line boost icon	Значок ускорения на тросе
+Detail view	Подробный вид
+Shiv execute marker	Метка добивания Шива
+Souls counter opacity	Видимость счётчика душ
+Chat height	Высота чата
+Stamina color	Цвет стамины
+Minimap side	С какой стороны миникарта
+Minimap size	Размер миникарты
+Ability suggestions	Подсказки, что прокачать
+Always except Street Brawl	Всегда, кроме уличной драки
+When affordable	Когда хватает очков
+Ability icon colors	Цвета значков способностей
+Transparent background	Прозрачный фон
+Brighter Doorway range	Ярче радиус двери (Doorman)
+Doorway face and glow: removed by Settings Plus: Cuts.	Лицо и свечение двери убраны версией Cuts.
+Status icon arrangement	Как стоят значки эффектов
+Item status strip	Полоска эффектов от предметов
+Always show	Показывать всегда
+Item strip look	Вид этой полоски
+Critical hit color	Цвет удара в голову
+Hit marker length	Размер отметки попадания
+Hit marker duration	Сколько видна отметка попадания
+Ammo ticks	Чёрточки патронов
+Critical indicator	Значок удара в голову
+Health tick lines	Чёрточки на здоровье
+Health number	Здоровье числом
+Damage shake	Тряска экрана от урона
+Nameplate tilt	Наклон полоски над героем
+Ultimate eye	Значок «ульта готова»
+Low health enemies	Враги с малым здоровьем
+Disable trooper glow	Убрать подсветку крипов
+Disable friendly trooper glow	Убрать подсветку своих крипов
+Disable boss glow	Убрать подсветку боссов
+Disable offscreen damage indicator	Убрать стрелку урона из-за спины
+Health bar glow	Свечение полоски здоровья
+Far item glow red	Свечение предметов вдали: красный
+Far item glow green	Свечение предметов вдали: зелёный
+Far item glow blue	Свечение предметов вдали: синий
+Disable camera wobble	Не качать камеру
+Melee shake strength	Сила тряски от удара вблизи
+Melee shake duration	Длительность этой тряски
+Particle speed	Скорость эффектов
+Menu animations	Анимации в меню
+Disable menu blur	Не размывать фон в меню
+Disable UI shadows	Убрать тени у меню
+Room reverb	Эхо в помещениях
+Reverb output	Громкость эха
+Health loss sound	Звук потери здоровья
+Character voice volume	Громкость голосов героев
+Room effects volume	Громкость звуков помещения
+Ducked volume	Громкость, когда звук приглушается
+Fix Vindicta scope	Починить прицел Виндикты
+Ally color	Цвет союзников
+Global extra key	Запасная клавиша для всех
+Add key	Добавить клавишу
+Press a key	Нажмите клавишу
+Add as new bind	Добавить ещё одну клавишу
+Duplicate & Edit	Скопировать и изменить
+May take action next scene.	Заработает со следующего матча.
+Restart recommended.	Лучше перезапустить игру.
+Still saving…	Сохраняется…
+Choose a key.	Выберите клавишу.
+Unsupported key.	Эту клавишу нельзя назначить.
+Unsupported action.	Так сделать нельзя.
+Quit Game	Выйти из игры
+Later	Позже
+Default	Стандартно
+Custom	Своё
+Bilinear	Простая
+Trilinear	Получше
+Unlimited	Без ограничений
+Low	Низко
+Med	Средне
+Medium	Средне
+High	Высоко
+Off	Выкл
+On	Вкл
+Blood	Кровь
+Show	Показывать
+Hide	Скрывать
+Classic	Как раньше
+Seconds	Секунды
+Tenths	С десятыми долями
+Clearer	Заметнее
+Always	Всегда
+Stronger	Сильнее
+Cyan	Голубой
+Green	Зелёный
+Red	Красный
+Yellow	Жёлтый
+Right	Справа
+Left	Слева
+Inverse	Наоборот
+Foreground	Поверх всего
+Stock	Как в игре
+Line	В линию
+Column	Столбиком
+Grid	Сеткой
+Arc	Дугой
+Round	По кругу
+Compact	Компактно
+Wide	Широко
+Tilted	С наклоном
+Straight	Ровно
+Exaggerated	Сильнее обычного
+Confirm	Подтвердить
+High Elo	Сборки сильных игроков
+Use Build	Взять сборку
+Best	Лучшие
+Last used	Недавно играли
+Most used	Самые популярные
+Newest	Новые
+Trusted	Проверенные игроки
+Top 100	Топ-100
+Activated	Включено
+Active	Выбрана
+Favorite	В избранное
+Public	Общие
+All	Все
+Hero	Герой
+Unknown author	Автор неизвестен
+just now	только что
+1 item gone	1 предмета больше нет в игре
+a trusted player	проверенный игрок
+Who stands behind the build: the author's rank, leaderboard position and Night Shift play, how much trusted players run it (recent games count more), and whether it is a hero the author is known for.	Кому можно доверять: ранг автора, его место в рейтинге и игры в турнирах Night Shift, часто ли эту сборку берут сильные игроки и хорошо ли автор играет на этом герое.
+Builds a trusted player ran most recently first.	Сверху то, с чем сильные игроки играли недавно.
+Builds trusted players have put the most games on recently, first. A game today counts full, one a week ago half.	Сверху то, с чем сильные игроки сыграли больше всего. Свежие игры важнее старых.
+Most recently updated first.	Сверху недавно обновлённые.
+Recent builds written or run by NA/EU leaderboard players and Deadlock Night Shift players.	Свежие сборки лучших игроков Америки и Европы и участников турнира Night Shift.
+Written or run by Night Shift players	От участников турнира Night Shift
+Not a trusted author: this build is listed because trusted players run it.	Автор неизвестный, но с этой сборкой играют сильные игроки.
+Click the footer line to try again.	Нажмите на строку внизу, чтобы повторить.
+Waiting for the game's list...	Ждём список от игры...
+No list for this hero: the live update failed.	Список для героя не загрузился.
+That build is already your active build.	Эта сборка уже выбрана.
+Could not load that build (removed, or the game network is busy). Try again in a moment.	Сборка не загрузилась (удалена или сервер занят). Попробуйте чуть позже.
+Could not reach that build's favourite button. Try again in a moment.	Не получилось добавить в избранное. Попробуйте чуть позже.
+Favourited: it is now in My Builds.	Добавлено в «Мои сборки».
+Removed from favourites.	Убрано из избранного.
+~Written or run by 	Сборки игроков из
+~Builds written or run by players on the 	Сборки игроков из рейтинга
+~ leaderboard players	 (из рейтинга лучших)
+~Since this build was last updated (	С последнего обновления сборки (
+~ changed its hero or its items.	 изменил героя или предметы.
+~Items changed: 	Изменились предметы:
+~No longer in the shop: 	Больше не продаются:
+~. The game cannot buy these for you; the build needs them replaced.	. Игра не купит их сама: замените их в сборке.
+~The author	Автор
+~ has no known rank	: ранг неизвестен
+~ on the leaderboard	 в рейтинге
+~ is one of their top heroes	 — один из любимых героев автора
+~They pick 	Часто берёт:
+~ regularly in Night Shift.	 на турнирах Night Shift.
+~Everyone trusted: players on the 	Все проверенные: игроки из рейтингов
+~Only players in the top 	Только игроки из топ-
+~Only players who played 	Только те, кто сыграл
+~ or more of the last 	 или больше из последних
+~ Deadlock Night Shift editions	 турниров Night Shift
+~ Night Shift editions.	 турниров Night Shift.
+~Played in 	Участвовал в
+~Any of the 	Любой из
+~Live via deadlock-api.com, fetched 	Свежие данные с deadlock-api.com, получены
+~ min ago	 мин назад
+~Live update failed: 	Не удалось обновить:
+~  ·  click to retry	  ·  нажмите, чтобы повторить
+~Live update: 	Обновление:
+~ items gone	 предм. больше нет в игре
+~Last updated 	Обновлено
+~Run by 	С ней играют:
+~ also tried	 тоже пробовали
+~Loading 	Загрузка:
+~No trusted author has updated a build for this hero in the last 	Сборки на этого героя давно не обновляли, дней:
+~Nothing for this hero from 	На этого героя нет сборок от
+~Custom (	Своё (
+Adjust during a match to hear changes instantly. 1:1 resets to normal volume.	Меняйте прямо в матче, разница слышна сразу. 1:1 — обычная громкость.
+All game sounds (master)	Все звуки игры (общая громкость)
+Control is not ready yet.	Этот ползунок ещё не готов.
+Esc menu not found	Меню Esc не найдено
+FOV Slider	Угол обзора
+Game	Игра
+Game soundtrack	Музыка игры
+Hero Voices	Голоса героев
+Hits, impacts and parry · up to 400%	Удары, попадания и парирование · до 400%
+Melee	Ближний бой
+Melee & Parry	Удары и парирование
+Menu	Меню
+Music	Музыка
+Player Voices	Голоса игроков
+Sound Effects	Звуковые эффекты
+Sound Mixer	Настройка громкости
+The game rejected the change.	Игра не приняла изменение.
+Voice chat	Голосовой чат
+Voice lines, pings and ultimates	Реплики, сигналы и ультимейты
+Voip	Голосовой чат
+Adjust dash-charge height. The default 4.48 keeps the original height, including arrows.	Высота зарядов рывка. 4.48 — как было, вместе со стрелками.
+Adjust dash-charge width. The default 11 keeps the original width, including arrows.	Ширина зарядов рывка. 11 — как было, вместе со стрелками.
+Allow the stock ASSASSINATE label on enemy and ally players. Off hides the label only.	Игровая надпись ASSASSINATE над врагами и союзниками. Выкл — убирает только надпись.
+Amber color	Цвет команды Янтаря
+Anchor	Привязка
+Anchor level and ultimate to bar	Уровень и ульта двигаются вместе с полоской
+Animated color overlay	Переливающийся цвет
+Apply Rename Up Down Copy Delete Heroes Default	Применить Переименовать Вверх Вниз Копировать Удалить Герои По умолчанию
+Armor	Броня
+Arrows	Стрелки
+At this many dash charges left or fewer, charges turn the low stamina color. 0 turns it off. Needs custom stamina color on.	Когда зарядов рывка осталось столько или меньше, они меняют цвет. 0 — выключено. Нужен свой цвет стамины.
+Backdrop	Подложка
+Background	Фон
+Bar	Полоска
+Bar colors	Цвета полоски
+Bar height	Высота полоски
+Bar horizontal offset	Полоска: левее или правее
+Bar vertical offset	Полоска: выше или ниже
+Bar width	Ширина полоски
+Bars for NPCs, neutrals and objectives.	Полоски крипов, нейтралов и построек.
+Border	Рамка
+Bottom	Снизу
+Boxes	Квадратики
+Bullet shield color	Цвет щита от пуль
+Bundle	Набор
+Bundle code	Код набора
+Bundle replaced.	Набор заменён.
+Bundle replacement is unavailable.	Заменить набор нельзя.
+CRITICAL horizontal offset	Надпись CRITICAL: левее или правее
+CRITICAL label	Надпись CRITICAL
+CRITICAL vertical offset	Надпись CRITICAL: выше или ниже
+ASSASSINATE horizontal offset	Надпись ASSASSINATE: левее или правее
+ASSASSINATE label	Надпись ASSASSINATE
+ASSASSINATE vertical offset	Надпись ASSASSINATE: выше или ниже
+UNKILLABLE horizontal offset	Надпись UNKILLABLE: левее или правее
+UNKILLABLE label	Надпись UNKILLABLE
+UNKILLABLE vertical offset	Надпись UNKILLABLE: выше или ниже
+Cadence	Ритм
+Centered	По центру
+Change enemy HP-number size and position at low health, separately from number pulsing.	Менять размер и место числа здоровья врага, когда у него мало здоровья.
+Changed	Изменено
+Check the preset names and settings in this bundle.	Проверьте названия и настройки в этом наборе.
+Checked	Отмечено
+Choose 0 for subtle, 1 for medium or 2 for intense pulsing.	0 — слабое мигание, 1 — среднее, 2 — сильное.
+Choose a color for dash charges on this side. The game still controls how many are available. Team colors and low stamina need this on.	Цвет зарядов рывка на этой стороне. Сколько их, решает игра. Нужен для цветов команд и малой стамины.
+Choose a different value from the ordinary setting.	Выберите значение, отличное от обычного.
+Choose the color at the end of the ultimate cooldown.	Цвет в конце перезарядки ульты.
+Choose the color at the start of the ultimate cooldown.	Цвет в начале перезарядки ульты.
+Choose the color of the healthbar lines.	Цвет чёрточек на полоске здоровья.
+Choose the enemy kill marker color.	Цвет метки добивания врага.
+Choose the filled dash-charge and outline color. Empty charges stay black.	Цвет полных зарядов рывка и их контура. Пустые остаются чёрными.
+Choose the low-HP pulse color.	Цвет мигания при малом здоровье.
+Choose the ultimate badge color for Custom color mode.	Цвет значка ульты в режиме «Своё».
+Circles	Кружки
+Click the name to copy it.	Нажмите на имя, чтобы скопировать.
+Code	Код
+Color	Цвет
+Color mode	Как красить
+Color of the Rat King barrier part of the bar while custom bar colors are on.	Цвет щита Короля крыс на полоске (при своих цветах).
+Color of the bullet shield part of the bar. The separate shield bar under it keeps the game look.	Цвет щита от пуль на полоске. Отдельная полоска щита под ней не меняется.
+Color of the filled dash charges and their outline at or below the low stamina threshold.	Цвет зарядов рывка, когда их осталось мало.
+Color of the healing part of the bar while custom bar colors are on.	Цвет лечения на полоске (при своих цветах).
+Color of the recent-damage part of the bar while custom bar colors are on.	Цвет только что полученного урона на полоске (при своих цветах).
+Color of the symbol inside each pickup icon.	Цвет рисунка внутри значка бонуса.
+Color the HP number like the bar, with its own colors below, or all in the Amber or Sapphire team color. Team colors use the bar colors when the team is unknown.	Цвет числа здоровья: как у полоски, свой (ниже) или цвет команды. Если команда неизвестна — как у полоски.
+Colorblind	Для дальтоников
+Colors	Цвета
+Colors your own health bar at the bottom of the screen. Off: plain white bar. Team: the color of the team you are on. Custom: the color below. Turn HP Colors off to get the game's colors back.	Цвет вашей полоски здоровья внизу экрана. Выкл — белая, Команда — цвет вашей команды, Своё — цвет ниже. Чтобы вернуть цвета игры, выключите HP Colors.
+Confirm reset of the unreadable save before editing presets.	Сначала подтвердите сброс испорченного сохранения.
+Content	Содержимое
+Copied hanturaya101. Paste it in Discord's Add Friend.	Скопировано hanturaya101. Вставьте в Discord в «Добавить друга».
+Could not copy. Add hanturaya101 on Discord.	Не скопировалось. Добавьте hanturaya101 в Discord.
+Custom HP color at full health.	Свой цвет при полном здоровье.
+Custom HP color at or below the shared low threshold.	Свой цвет, когда здоровья мало.
+Custom HP number	Своё число здоровья
+Custom color	Свой цвет
+Custom line color	Свой цвет чёрточек
+Custom middle HP color at the shared high threshold.	Свой цвет при среднем здоровье.
+Custom name color	Свой цвет имени
+Custom neutral HP number position	Своё место числа здоровья нейтралов
+Custom objective HP number position	Своё место числа здоровья построек
+Custom outline color	Свой цвет контура
+Custom pulse color	Свой цвет мигания
+Custom stamina color	Свой цвет стамины
+Customize neutral camps	Менять лагеря нейтралов
+Customize objective bars	Менять полоски построек
+Damage	Урон
+Damage delta color	Цвет только что полученного урона
+Darken the unfilled part of the ultimate cooldown ring.	Затемнить пустую часть кольца перезарядки ульты.
+Darkness of the empty part of the countdown ring. The inner color stays bright.	Насколько тёмная пустая часть кольца отсчёта. Середина остаётся яркой.
+Dead	Мёртв
+Default shows the neutral HP number like the game does. Always show keeps it on screen.	«Стандартно» — число здоровья нейтралов как в игре, «Показывать всегда» — не пропадает.
+Deferred damage color	Цвет отложенного урона
+Delta	Разница
+Deuteranopia	Дейтеранопия (слабый зелёный)
+Protanopia	Протанопия (слабый красный)
+Tritanopia	Тританопия (слабый синий)
+Disconnected	Отключён
+Download the new version from the mod page to get the latest fixes.	Скачайте новую версию на странице мода — там свежие исправления.
+Draw an outline around the healthbar.	Контур вокруг полоски здоровья.
+Enable HP Colors	Включить HP Colors
+Enable a custom hero-name color for this side.	Свой цвет имени героя для этой стороны.
+Enable custom player healthbar colors for this side.	Свои цвета полосок игроков для этой стороны.
+Enlarge the Arctic Beam slow icon that the game shows above a health bar. 100% is the game's own size.	Увеличить значок замедления Arctic Beam над полоской. 100% — как в игре.
+Enlarge the Barrage amp icon that the game shows above a health bar. 100% is the game's own size.	Увеличить значок усиления Barrage над полоской. 100% — как в игре.
+Enlarge the Djinn's Mark stack icon that the game shows above a health bar. 100% is the game's own size.	Увеличить значок метки джинна над полоской. 100% — как в игре.
+Enlarge the Fixation stack icon that the game shows above a health bar. 100% is the game's own size.	Увеличить значок Fixation над полоской. 100% — как в игре.
+Enlarge the Malice stack icon that the game shows above a health bar. 100% is the game's own size.	Увеличить значок Malice над полоской. 100% — как в игре.
+Enlarge the Pulse Grenade stack icon that the game shows above a health bar. 100% is the game's own size.	Увеличить значок пульс-гранаты над полоской. 100% — как в игре.
+Enlarge the Screwjab Dagger stack icon that the game shows above a health bar. 100% is the game's own size.	Увеличить значок кинжала Screwjab над полоской. 100% — как в игре.
+Enlarge the Serrated Knives bleed icon that the game shows above a health bar. 100% is the game's own size.	Увеличить значок кровотечения Serrated Knives над полоской. 100% — как в игре.
+Enter a valid hex color.	Введите цвет в виде #RRGGBB.
+Escape restores the opening color.	Esc вернёт прежний цвет.
+Feedback	Обратная связь
+Fill	Заливка
+Fixed availability	Один цвет по готовности
+Fixed changes the bar and matching ultimate badge color. Gradient blends the pulse color over the filled bar.	«Один цвет» меняет полоску и значок ульты. «Градиент» плавно накладывает цвет мигания.
+Fixed color	Один цвет
+Fixed colors	Отдельные цвета
+Fixed or gradient colors for the HP number when it uses its own colors.	Один цвет или градиент для числа здоровья, если у него свои цвета.
+Follow badge	Как у значка
+Follow bar	Как у полоски
+Font of the HP number.	Шрифт числа здоровья.
+Gone	Исчезло
+Grow left	Растёт влево
+Grow right	Растёт вправо
+Gun	Оружие
+Gun pickup color	Цвет бонуса оружия
+HP Colors is off: stock look	HP Colors выключен: вид как в игре
+HP Text	Число здоровья
+HP alignment	Выравнивание числа
+HP color source	Откуда брать цвет числа
+HP custom color mode	Как красить число здоровья
+HP font	Шрифт здоровья
+HP font size	Размер цифр здоровья
+HP horizontal offset	Число здоровья: левее или правее
+HP number format	Что показывать числом
+HP number size in pixels. It does not change with bar size.	Размер цифр здоровья в пикселях. Не зависит от размера полоски.
+HP outline strength	Толщина обводки цифр
+HP text tilt	Наклон цифр
+HP vertical offset	Число здоровья: выше или ниже
+Heal	Лечение
+Healing	Лечение
+Healing color	Цвет лечения
+Health gradient	Градиент по здоровью
+Health lines, kill marker, stamina, low HP pulse and the CRITICAL, ASSASSINATE and UNKILLABLE labels.	Чёрточки здоровья, метка добивания, стамина, мигание и надписи CRITICAL, ASSASSINATE, UNKILLABLE.
+Hero name color. While you spectate, names stay slightly see-through like in the game.	Цвет имени героя. В режиме зрителя имена чуть прозрачные, как в игре.
+Hero names above the bar: color, size and position.	Имена героев над полоской: цвет, размер и место.
+Hide bar during pulse	Прятать полоску при мигании
+Hide the enemy healthbar during a bar pulse, including the kill marker and ultimate background. The HP number can stay visible.	Прятать полоску врага во время мигания (вместе с меткой и фоном ульты). Число здоровья остаётся.
+Hide the healthbar itself. Health keeps updating and the HP number can stay visible.	Спрятать саму полоску. Число здоровья можно оставить.
+High HP text color	Цвет числа: много здоровья
+High health color	Цвет: много здоровья
+High health threshold	С какого процента «много»
+How far the bar tips while it shakes, in degrees. The game uses 3.	Насколько полоска наклоняется при тряске, в градусах. В игре 3.
+Icons	Значки
+Image	Картинка
+Indicators	Метки
+Inner	Внутри
+Inner color of the gun pickup icon.	Цвет середины значка бонуса оружия.
+Inner color of the movement pickup icon.	Цвет середины значка бонуса скорости.
+Inner color of the spirit pickup icon.	Цвет середины значка бонуса духа.
+Inner color of the survival pickup icon.	Цвет середины значка бонуса живучести.
+Invalid ability conditions	Неверные условия способности
+Invalid bundle metadata	Неверные данные набора
+Invalid bundle settings.	Неверные настройки в наборе.
+Invalid code encoding	Код повреждён
+Invalid hero default preset	Неверный пресет героя по умолчанию
+Invalid hero preset map	Неверный список пресетов героев
+Invalid hero preset reference	Неверная ссылка на пресет героя
+Invalid or duplicate setting slot	Неверный или повторный пункт настройки
+Invalid preset bundle	Неверный набор пресетов
+Invalid preset identity	Неверный пресет
+Invalid preset name	Неверное название пресета
+Invalid preset source	Неверный источник пресета
+Invalid settings	Неверные настройки
+Invalid settings values	Неверные значения настроек
+Invalid sparse settings	Настройки повреждены
+Keep level and ultimate badges attached when you move the bar. When off, their offsets scale with the bar instead.	Значки уровня и ульты двигаются вместе с полоской. Выкл — их сдвиг зависит от её размера.
+Kill bounty	Награда за убийство
+Kill bounty horizontal offset	Награда: левее или правее
+Kill bounty size	Размер награды
+Kill bounty tilt	Наклон награды
+Kill bounty vertical offset	Награда: выше или ниже
+Kill marker	Метка добивания
+Kill marker color	Цвет метки добивания
+Kill marker threshold	На каком проценте метка
+Kill marker width	Ширина метки
+Labels	Надписи
+Level and anchoring	Уровень и привязка
+Level and ultimate badges, pickup icons and timers, and the rejuvenator icon.	Значки уровня и ульты, бонусы с таймерами и значок реджувенатора.
+Level horizontal offset	Уровень: левее или правее
+Level vertical offset	Уровень: выше или ниже
+Lift name above OLD boxes	Поднимать имя над старыми квадратиками
+Line color	Цвет чёрточек
+Line opacity	Видимость чёрточек
+Lines and pips	Чёрточки и деления
+Low HP pulse	Мигание при малом здоровье
+Low HP text color	Цвет числа: мало здоровья
+Low health color	Цвет: мало здоровья
+Low health threshold	С какого процента «мало»
+Low stamina color	Цвет, когда мало стамины
+Low stamina threshold	Сколько зарядов считать «мало»
+Make the healthbar lines more or less transparent.	Сделать чёрточки здоровья прозрачнее или ярче.
+Marked	Отмечен
+Merged	Объединено
+Mid	Середина
+Middle HP text color	Цвет числа: среднее здоровье
+Middle health color	Цвет: среднее здоровье
+Missing record upgrade step	Не получилось обновить сохранение
+Mode	Режим
+Move ASSASSINATE left or right. It follows the bar.	Двигать ASSASSINATE влево-вправо. Следует за полоской.
+Move ASSASSINATE up or down. It follows the bar.	Двигать ASSASSINATE вверх-вниз. Следует за полоской.
+Move CRITICAL left or right. It follows the bar.	Двигать CRITICAL влево-вправо. Следует за полоской.
+Move CRITICAL up or down. It follows the bar.	Двигать CRITICAL вверх-вниз. Следует за полоской.
+Move UNKILLABLE left or right. It follows the bar.	Двигать UNKILLABLE влево-вправо. Следует за полоской.
+Move UNKILLABLE up or down. It follows the bar.	Двигать UNKILLABLE вверх-вниз. Следует за полоской.
+Move and tilt the neutral HP number. Off keeps the game's spot.	Двигать и наклонять число здоровья нейтралов. Выкл — как в игре.
+Move and tilt the objective HP number. Off keeps the game's spot.	Двигать и наклонять число здоровья построек. Выкл — как в игре.
+Move both enemy and ally ultimate badges left or right.	Значки ульт врагов и союзников: влево-вправо.
+Move both enemy and ally ultimate badges up or down.	Значки ульт врагов и союзников: вверх-вниз.
+Move dash charges left or right, separately from the healthbar.	Заряды рывка влево-вправо, отдельно от полоски.
+Move dash charges up or down, separately from the healthbar.	Заряды рывка вверх-вниз, отдельно от полоски.
+Move the HP number left or right, in pixels at the default bar width. It moves further on wider bars and always stays near the bar.	Число здоровья влево-вправо. На широкой полоске сдвиг больше, далеко не уезжает.
+Move the HP number up or down, in pixels at the default bar height. It moves further on taller bars and always stays near the bar.	Число здоровья вверх-вниз. На высокой полоске сдвиг больше, далеко не уезжает.
+Move the enemy HP number left or right at low health. The offset scales with bar width and stays on screen.	Куда сдвигать число здоровья врага (влево-вправо), когда здоровья мало.
+Move the enemy HP number up or down at low health. The offset scales with bar height and stays on screen.	Куда сдвигать число здоровья врага (вверх-вниз), когда здоровья мало.
+Move the healthbar left or right, in pixels.	Полоска здоровья влево-вправо, в пикселях.
+Move the healthbar up or down, in pixels.	Полоска здоровья вверх-вниз, в пикселях.
+Move the hero name left or right, in pixels. It does not change with bar size and always stays near the bar.	Имя героя влево-вправо, в пикселях.
+Move the hero name up or down, in pixels. It does not change with bar size and always stays near the bar.	Имя героя вверх-вниз, в пикселях.
+Move the kill bounty left or right. It follows the bar.	Награда за убийство влево-вправо. Следует за полоской.
+Move the kill bounty up or down from under the bar. It follows the bar.	Награда за убийство вверх-вниз под полоской.
+Move the level badge left or right. It follows the bar when anchoring is on.	Значок уровня влево-вправо.
+Move the level badge up or down. It follows the bar when anchoring is on.	Значок уровня вверх-вниз.
+Move the neutral HP number left or right from the game's spot.	Число здоровья нейтралов влево-вправо.
+Move the neutral HP number up or down from the game's spot.	Число здоровья нейтралов вверх-вниз.
+Move the objective HP number left or right from the game's spot.	Число здоровья построек влево-вправо.
+Move the objective HP number up or down from the game's spot.	Число здоровья построек вверх-вниз.
+Move the rejuvenator icon left or right.	Значок реджувенатора влево-вправо.
+Move the rejuvenator icon up or down.	Значок реджувенатора вверх-вниз.
+Move the status effect icons, pickups included, down. They also follow the bar offset and never go above their usual place.	Опустить значки эффектов и бонусов. Выше обычного места не поднимаются.
+Move the status effect icons, pickups included, left or right. They also follow the bar offset.	Значки эффектов и бонусов влево-вправо.
+Movement	Скорость
+Movement pickup color	Цвет бонуса скорости
+Name	Имя
+Name alignment	Выравнивание имени
+Name color	Цвет имени
+Name color source	Откуда брать цвет имени
+Name horizontal offset	Имя: левее или правее
+Name outline strength	Толщина обводки имени
+Name tilt	Наклон имени
+Name vertical offset	Имя: выше или ниже
+Native adoption rejected	Игра не приняла изменение панели
+Native parent restoration rejected	Игра не дала вернуть панель
+Native parent unavailable	Панель игры недоступна
+Neutral HP number	Число здоровья нейтралов
+Neutral HP number horizontal offset	Здоровье нейтралов: левее или правее
+Neutral HP number tilt	Здоровье нейтралов: наклон
+Neutral HP number vertical offset	Здоровье нейтралов: выше или ниже
+New	Новый
+Number	Число
+Number / percent	Число и проценты
+Objective HP number horizontal offset	Здоровье построек: левее или правее
+Objective HP number tilt	Здоровье построек: наклон
+Objective HP number vertical offset	Здоровье построек: выше или ниже
+Only Apply changes this rule.	Это правило меняет только кнопка «Применить».
+Opacity of the outline only.	Видимость только контура.
+Open	Открыть
+Options	Настройки
+Outline	Контур
+Outline color	Цвет контура
+Outline opacity	Видимость контура
+Outline thickness	Толщина контура
+Outline thickness in pixels at the default bar size.	Толщина контура в пикселях при обычном размере полоски.
+Overtime	Овертайм
+Own color	Свой цвет
+Own colors	Свои цвета
+Percent	Проценты
+Pickup horizontal offset	Бонусы: левее или правее
+Pickup ring darkness	Темнота кольца бонуса
+Pickup styling and timers	Вид и таймеры бонусов
+Pickup symbol color	Цвет рисунка бонуса
+Pickup vertical offset	Бонусы: выше или ниже
+Pickups	Бонусы
+Place the marker at this health percentage. It stays visible even below that amount.	На каком проценте здоровья стоит метка. Видна и ниже.
+Player bar colors	Цвета полосок игроков
+Playing	Играет
+Portrait	Портрет
+Position and outline	Место и контур
+Preset code copied.	Код пресета скопирован.
+Preset code could not be copied.	Код пресета не скопировался.
+Presets	Пресеты
+Presets imported.	Пресеты загружены.
+Preview unavailable	Предпросмотр недоступен
+Preview unavailable: renderer not loaded	Предпросмотр недоступен: мод ещё не загрузился
+Preview unavailable: sample bar is missing	Предпросмотр недоступен: нет образца полоски
+Progress	Прогресс
+Progress gradient	Градиент по перезарядке
+Pulse	Мигание
+Pulse HP horizontal offset	Мигающее число: левее или правее
+Pulse HP number	Мигать числом здоровья
+Pulse HP size	Размер мигающего числа
+Pulse HP size and position	Размер и место при малом здоровье
+Pulse HP vertical offset	Мигающее число: выше или ниже
+Pulse color	Цвет мигания
+Pulse color mode	Как красить мигание
+Pulse intensity	Сила мигания
+Pulse rate (BPM)	Скорость мигания (ударов в минуту)
+Pulse the HP number at low health, even when custom bar colors are off.	Мигать числом при малом здоровье, даже без своих цветов.
+Pulse the healthbar at low HP while custom bar colors are on. HP-number pulsing has its own toggle.	Мигать полоской при малом здоровье (при своих цветах). Для числа — отдельный переключатель.
+Pulse threshold	С какого процента мигать
+Rat King barrier color	Цвет щита Короля крыс
+Ready	Готово
+Recolor buildings and objectives with this side's bar colors. The bar keeps the game's size, position and style, and the HP number options below apply. Neutral objectives stay unchanged.	Красить постройки в цвета этой стороны. Размер и вид полоски как в игре, настройки числа ниже работают. Нейтральные цели не меняются.
+Rejuvenator	Реджувенатор
+Rejuvenator horizontal offset	Реджувенатор: левее или правее
+Rejuvenator size	Размер реджувенатора
+Rejuvenator tilt	Наклон реджувенатора
+Rejuvenator vertical offset	Реджувенатор: выше или ниже
+Restyle the game's pickup icons above other heroes' bars and show pickup countdowns on the topbar.	Новый вид значков бонусов над героями и отсчёт бонусов в верхней панели.
+Rewrite Default	Перезаписать стандартный
+Rotate the kill bounty pill around its centre.	Повернуть плашку награды.
+Rotate the neutral HP number. The game tilts it -3 degrees.	Повернуть число здоровья нейтралов. В игре наклон -3 градуса.
+Rotate the objective HP number. The game tilts it -3 degrees.	Повернуть число здоровья построек. В игре наклон -3 градуса.
+Rotate the rejuvenator icon. The default tilt is 6 degrees.	Повернуть значок реджувенатора. Обычно 6 градусов.
+Ruled	По правилу
+Sapphire color	Цвет команды Сапфира
+Save a look, manage your library and share settings or preset bundles.	Сохраняйте свои варианты и делитесь настройками или наборами.
+Save from a newer version	Сохранение от новой версии мода
+Saved	Сохранено
+Searching	Поиск
+See the whole screen as red-, green- or blue-weak color blindness does. Turn on more than one to mix them. Your choice is saved and comes back after a restart.	Показать экран так, как видит дальтоник (красный, зелёный или синий). Можно включить несколько. Выбор сохраняется.
+Selected	Выбрано
+Separate (old)	Отдельно (старый вид)
+Set the enemy HP-number font size while low-HP size and position changes are on.	Размер цифр врага, когда у него мало здоровья.
+Set the gap on each side of every pickup icon on the top bar. On health bars, pickups keep the game's gaps with the other status effects.	Отступы вокруг значков бонусов в верхней панели.
+Set the marker width. It is at least 1 pixel wide and stays inside the bar.	Ширина метки, от 1 пикселя.
+Set the pulse speed. Higher values pulse faster.	Скорость мигания. Больше — быстрее.
+Set the rejuvenator icon size. The default is 24 pixels.	Размер значка реджувенатора. Обычно 24 пикселя.
+Set the size of the pickup icons on the top bar. On health bars, pickups keep the game's status-effect size.	Размер значков бонусов в верхней панели.
+Set the ultimate badge and kill-streak flame size while ultimate progress is on. Turning progress off restores their game sizes.	Размер значка ульты и огонька серии убийств, пока включён прогресс ульты.
+Settings	Настройки
+Settings code	Код настроек
+Settings code exceeds 4,096 characters	Код настроек длиннее 4096 символов
+Shake strength	Сила тряски
+Shake the healthbar, HP number and name when the unit takes damage, like the game does. Buildings and objectives never shake.	Трясти полоску, число и имя при уроне, как в игре. Постройки не трясутся.
+Share codes are unavailable.	Коды для обмена недоступны.
+Shared colors	Общие цвета
+Shield	Щит
+Show a kill-threshold marker on enemy healthbars while custom bar colors are on.	Метка добивания на полосках врагов (при своих цветах).
+Show bar outline	Показывать контур полоски
+Show dash charges as arrows, circles or boxes. Default arrows, size, position and color restore the game look.	Заряды рывка стрелками, кружками или квадратиками. Стандартные настройки возвращают вид игры.
+Show enemy hero levels with a colored rim that changes at power milestones.	Уровень врагов с цветной каймой, которая меняется с ростом силы.
+Show enemy level badge	Показывать уровень врагов
+Show health lines	Показывать чёрточки здоровья
+Show healthbar	Показывать полоску здоровья
+Show hero name	Показывать имя героя
+Show kill bounty	Показывать награду за убийство
+Show kill marker	Показывать метку добивания
+Show or hide hero names. Shown names still fade in and out the way the game fades them.	Показывать или прятать имена героев.
+Show other heroes' ultimate cooldown progress on their world badges. Turning this off restores game badge and flame sizes.	Показывать перезарядку чужих ульт на значках над героями.
+Show the HP number beside the bar with your font, size, colors and position. Off puts it back where the game shows it, with the game look.	Число здоровья рядом с полоской: свой шрифт, размер, цвет и место. Выкл — как в игре.
+Show the marks that divide each healthbar into health chunks.	Чёрточки, которые делят полоску на части.
+Show ultimate progress	Показывать перезарядку ульты
+Silver	Серебро
+Six-digit hex color at full health in gradient mode.	Цвет #RRGGBB при полном здоровье (градиент).
+Six-digit hex color at or below the low threshold.	Цвет #RRGGBB, когда здоровья мало.
+Six-digit hex color at the high threshold in gradient mode.	Цвет #RRGGBB при многом здоровье (градиент).
+Six-digit hex color for the Amber team. Team high color and the team HP number, stamina and name colors use it.	Цвет #RRGGBB команды Янтаря.
+Six-digit hex color for the Sapphire team. Team high color and the team HP number, stamina and name colors use it.	Цвет #RRGGBB команды Сапфира.
+Six-digit hex color for your own bottom health bar when its color is set to Custom.	Цвет #RRGGBB вашей полоски внизу в режиме «Своё».
+Six-digit outline color when custom outline color is enabled.	Цвет контура #RRGGBB.
+Size and position	Размер и место
+Some settings cannot be used by this build.	Часть настроек эта версия мода не понимает.
+Spirit	Дух
+Spirit pickup color	Цвет бонуса духа
+Stamina	Стамина
+Stamina color source	Откуда брать цвет стамины
+Stamina height	Высота стамины
+Stamina horizontal offset	Стамина: левее или правее
+Stamina shape	Форма стамины
+Stamina vertical offset	Стамина: выше или ниже
+Stamina width	Ширина стамины
+Start pulsing at or below this HP percentage. Shields do not count as HP.	Мигать, когда здоровья столько процентов или меньше. Щиты не считаются.
+Status effect sizes	Размеры значков эффектов
+Stock look	Вид как в игре
+Survival	Живучесть
+Survival pickup color	Цвет бонуса живучести
+Team	Команда
+Team colors	Цвета команд
+Team high color	Цвет команды при многом здоровье
+That code could not be read.	Код не читается.
+That code holds settings this version cannot use.	В коде настройки, которые эта версия не понимает.
+That code or preset bundle could not be read.	Код или набор не читается.
+That preset change could not be saved.	Изменение пресета не сохранилось.
+That preset no longer exists.	Такого пресета больше нет.
+That v2 code exceeds the import size limit.	Код от версии 2 слишком большой.
+That v2 code or save is incomplete or damaged.	Код или сохранение от версии 2 повреждены.
+The health number on the bar: color, size, font and position.	Число здоровья на полоске: цвет, размер, шрифт и место.
+This code is too large for its paste box.	Код не помещается в поле.
+This code's version is not supported by this build.	Эта версия мода не понимает такой код.
+Tier	Уровень
+Toggle	Переключить
+Top	Сверху
+Top bar pickup icon size	Размер бонусов в верхней панели
+Top bar pickup spacing	Отступы бонусов в верхней панели
+Track	Дорожка
+Turn off healthbar customization and restore the game appearance.	Выключить изменения и вернуть вид игры.
+Ultimate	Ульта
+Ultimate available color	Цвет: ульта готова
+Ultimate background darkness	Темнота фона ульты
+Ultimate badge size	Размер значка ульты
+Ultimate color mode	Как красить значок ульты
+Ultimate custom color	Свой цвет ульты
+Ultimate horizontal offset	Ульта: левее или правее
+Ultimate progress colors	Цвета перезарядки ульты
+Ultimate unavailable color	Цвет: ульта не готова
+Ultimate vertical offset	Ульта: выше или ниже
+Unavailable	Недоступно
+Units	Существа
+Unknown setting slot	Неизвестный пункт настройки
+Updated	Обновлено
+Use Amber or Sapphire for high health when the team is known.	Цвет команды при многом здоровье, если команда известна.
+Use the badge color, one cooldown color, or a gradient that changes as the ultimate recharges.	Цвет значка, один цвет перезарядки или меняющийся по мере перезарядки.
+Use the bar color for the ultimate badge, or choose a separate color.	Значок ульты цвета полоски или свой.
+Use the matching settings or bundle paste box for this code.	Вставьте код в своё поле: настройки или набор.
+Use your chosen color for the low-HP pulse.	Свой цвет мигания.
+Use your line color instead of the game colors. Spectator lines are unchanged.	Свой цвет чёрточек вместо игрового.
+Use your name color, or the Amber or Sapphire team color. Without a known team the name color is used. Needs custom name color on.	Цвет имени: свой или команды. Нужен свой цвет имени.
+Use your own outline color instead of the game colors for enemies, allies, teams and low health.	Свой цвет контура вместо игрового.
+Use your stamina color, or the Amber or Sapphire team color. Without a known team the stamina color is used. Needs custom stamina color on.	Цвет стамины: свой или команды. Нужен свой цвет стамины.
+V2 pending upgrade unavailable	Обновить сохранение версии 2 нельзя
+Violet	Фиолетовый
+Wait for saved settings to finish loading before editing presets.	Подождите, пока загрузятся сохранённые настройки.
+Waiting for layout	Ждём интерфейс
+Which way the HP number grows from its spot as it gets longer: left, both ways or right.	Куда растёт число здоровья: влево, в обе стороны или вправо.
+Which way the hero name grows from its spot above the bar: left, both ways or right.	Куда растёт имя героя: влево, в обе стороны или вправо.
+With bar style OLD, move hero names up one row for every 1,000 max HP so the boxes never cover them. Off keeps names in place.	Для старых полосок: поднимать имя на ряд за каждые 1000 здоровья, чтобы квадратики его не закрывали.
+With own colors, use the Amber or Sapphire team color instead of the high color when the team is known.	При своих цветах брать цвет команды вместо «много здоровья».
+Wrong code kind	Код не того вида
+Your health bar	Ваша полоска здоровья
+Your health bar color	Цвет вашей полоски
+Your health bar custom color	Свой цвет вашей полоски
+Your settings	Ваши настройки
+Your shield bar	Ваша полоска щита
+~A bundle can contain at most 	В наборе может быть не больше
+~Restore this bundle's active settings and metadata? This overwrites ALL 	Восстановить настройки из набора? Будут перезаписаны ВСЕ
+~V2 save could not be converted: 	Сохранение версии 2 не перенеслось:
+~Turn on Customize 	Включите «Менять
+~Signature ability 	Способность
+Hidden	Скрыто
+3D skybox	Дальние декорации (3D skybox)
+Performance and Ultra performance are tuned by Settings Plus. They change live settings only; fog and shadow startup values need the matching config set from DMM Performance Configs. Custom remembers your edits.	«Больше FPS» и «Максимум FPS» — готовые наборы от Settings Plus. Меняют только то, что можно менять на ходу; туман и тени при запуске берутся из конфига DMM Performance Configs. «Своё» помнит ваши правки.\n\n«Стандартно»: красивее всего, FPS ниже.\n«Больше FPS»: картинка чуть проще, FPS выше.\n«Максимум FPS»: самый высокий FPS, картинка самая простая.\n«Своё»: ваши ручные настройки.
+Extends texture blur beyond the stock range. Higher values save video memory at the cost of sharpness. 6 and 8 are the heaviest tiers.	Размытие текстур сильнее, чем позволяет игра. 6 и 8 — самые крайние ступени.\n\n▲ Больше: мыльнее картинка, меньше занято видеопамяти, на слабой видеокарте чуть больше FPS.\n▼ Меньше: чётче, но нужно больше видеопамяти.
+A wider render scale range for more FPS. Blurs the image. Only affects Stretch and FSR upscaling.	Расширенный выбор разрешения отрисовки. Работает только с апскейлом Stretch и FSR.\n\n▲ Больше: чётче картинка, меньше FPS.\n▼ Меньше: заметно больше FPS, но картинка мыльная.
+Sharpens textures seen at an angle. Costs a little FPS. Texture quality changes reset it.	Делает чётче поверхности, на которые смотришь под углом (пол, дороги). Сбрасывается при смене качества текстур.\n\n«Простая», «Получше»: больше FPS, пол и дороги вдали мылятся.\n2x, 4x: заметно чётче, почти без потерь.\n8x, 16x: чётче всего, чуть меньше FPS.
+Distant scenery outside the map. Off raises FPS.	Дальние декорации за пределами карты.\n\nВкл: красивее горизонт.\nВыкл: немного больше FPS.
+Highest texture resolution kept by the streamer. Lower values save video memory and blur the world. Stock is Unlimited.	Самый большой размер текстур, который игра держит в памяти. В игре по умолчанию — без ограничений.\n\n▲ Больше: чётче мир, нужно больше видеопамяти.\n▼ Меньше: мир мыльнее, меньше нагрузка на видеопамять и меньше подтормаживаний, если её мало.
+Size of the texture streaming pool in MB. Stock is 1600. Lower trades pop-in for memory.	Сколько видеопамяти (МБ) отдано под текстуры. В игре — 1600.\n\n▲ Больше: текстуры реже догружаются на глазах, но нужно больше видеопамяти.\n▼ Меньше: экономит память, текстуры могут «проявляться» с задержкой.
+Lets the game shrink the texture pool when video memory runs low.	Разрешает игре самой уменьшать память под текстуры, когда видеопамяти не хватает.\n\nВкл: меньше фризов на слабой видеокарте, иногда мыльные текстуры.\nВыкл: чёткость постоянная, но при нехватке памяти возможны рывки.
+Fraction of the memory budget at which the texture pool shrinks. Stock is 0.9.	При какой доле занятой памяти игра начинает ужимать текстуры. В игре — 0.9.\n\n▲ Больше: ужимает позже, текстуры чётче, выше риск фризов.\n▼ Меньше: ужимает раньше, надёжнее при малой видеопамяти.
+Seconds between texture memory checks. Stock is 0.1.	Через сколько секунд игра проверяет память под текстуры. В игре — 0.1.\n\n▲ Больше: реже проверки, медленнее реакция на нехватку памяти.\n▼ Меньше: чаще проверки. На FPS почти не влияет.
+How fast the texture pool shrinks while over budget, in MB per second. Stock is 256.	С какой скоростью (МБ в секунду) ужимается память под текстуры, когда её не хватает. В игре — 256.\n\n▲ Больше: быстрее освобождает память, текстуры мылятся резче.\n▼ Меньше: плавнее, но дольше может подтормаживать.
+Loads the sharpest mips of a texture as soon as it is seen. On avoids mid-game blur.	Сразу грузить самую чёткую версию текстуры, как только её видно.\n\nВкл: нет «проявления» текстур посреди боя, нужно чуть больше памяти.\nВыкл: экономит память, текстуры дочёткиваются на глазах.
+Maximum distance at which props are drawn. Stock is 1200. Lower raises FPS.	Как далеко рисуются мелкие предметы. В игре — 1200.\n\n▲ Больше: предметы видно дальше, меньше FPS.\n▼ Меньше: больше FPS, вдали пустее.
+Distance where grass starts to fade out. Stock is 2000.	С какого расстояния трава начинает исчезать. В игре — 2000.\n\n▲ Больше: трава видна дальше, меньше FPS.\n▼ Меньше: больше FPS. 0 — травы вдали нет.
+Distance where grass has fully faded. Stock is 3000. Keep at or above the fade start.	Расстояние, на котором трава пропадает полностью. В игре — 3000. Ставьте не меньше, чем начало исчезания.\n\n▲ Больше: трава дальше, меньше FPS.\n▼ Меньше: больше FPS.
+Soft shadows where objects meet. High costs the most FPS.	Мягкие тени там, где предметы соприкасаются, вдали.\n\n«Низко»: больше всего FPS, картинка площе.\n«Средне»: компромисс.\n«Высоко»: красивее объём, самые большие потери FPS.
+Sun shadow layers. Fewer is faster but coarser. -1 uses the game default.	Сколько «слоёв» у теней от солнца. -1 — как решит игра.\n\n▲ Больше: тени чётче вдали, меньше FPS.\n▼ Меньше: больше FPS, тени грубее.
+Shadows on your own hero. Costs little FPS.	Тени на ваших руках и оружии.\n\nВкл: чуть красивее, почти не стоит FPS.\nВыкл: чуть больше FPS.
+Lamp shadows. Off boosts FPS but flattens the lighting.	Тени от фонарей и ламп.\n\nВкл: объёмный свет, меньше FPS.\nВыкл: заметно больше FPS, освещение плоское.
+Lets distant lamp shadows drop resolution. Usually faster on.	Дальние тени от ламп могут рисоваться в меньшем разрешении.\n\nВкл: обычно больше FPS.\nВыкл: тени от ламп всегда одной чёткости.
+Lamp shadow sharpness. High values need much more video memory.	Чёткость теней от ламп.\n\n▲ Больше: резкие тени, намного больше видеопамяти и меньше FPS.\n▼ Меньше: тени мягче и грубее, FPS выше.
+Soft shading where surfaces meet. Off raises FPS.	Мягкое затенение в углах и щелях.\n\nВкл: картинка объёмнее.\nВыкл: больше FPS.
+Resolution cap for baked lightmaps. Lower loads faster and costs less memory.	Предел чёткости заранее нарисованного света на карте.\n\n▲ Больше: чётче тени и свет на стенах, больше памяти.\n▼ Меньше: быстрее загрузка, меньше памяти.\n«Выкл»: игра чёткость не ограничивает.
+Directional lightmap shading. Off uses plain lightmaps and is faster.	Заранее нарисованный свет с учётом его направления.\n\nВкл: поверхности выглядят объёмнее.\nВыкл: чуть больше FPS, свет проще.
+Blurs the ambient occlusion result. Off leaves it grainy but faster.	Сглаживает затенение в углах.\n\nВкл: ровные тени.\nВыкл: тени зернистые, чуть больше FPS.
+High precision textures for volumetric fog. Off saves memory.	Текстуры повышенной точности для объёмного тумана.\n\nВкл: туман ровнее.\nВыкл: экономит видеопамять.
+Drop shadows under characters update every frame. Off freezes them in place.	Простые тени под персонажами обновляются каждый кадр.\n\nВкл: тень двигается вместе с героем.\nВыкл: тени застывают, чуть больше FPS (можно спутать, где враг).
+Effects stop casting light but stay visible. Big FPS win in fights.	Эффекты видны, но перестают освещать всё вокруг.\n\nВкл: большой прирост FPS в замесах.\nВыкл: взрывы и способности подсвечивают окружение.
+Caps effect detail. Lower is faster.	Предел детальности эффектов (дым, искры).\n\n▲ Больше: пышнее эффекты, меньше FPS в драках.\n▼ Меньше: больше FPS, обзор чище.
+Load threshold for simplified effects. 0 is default.	С какой нагрузки игра начинает упрощать эффекты. 0 — как в игре.\n\n▲ Больше: эффекты упрощаются раньше — больше FPS, беднее картинка.\n▼ 0: как обычно.
+How fast effects simplify under load. 0 is default.	Насколько быстро эффекты упрощаются под нагрузкой. 0 — как в игре.\n\n▲ Больше: упрощаются резче — больше FPS в замесах.\n▼ 0: как обычно.
+Tracer trails on your own shots.	Следы трассеров от ваших выстрелов.\n\nВкл: видно, куда летят пули.\nВыкл: чуть чище экран и чуть больше FPS.
+Disables color correction applied to individual entities.	Отключает подкрашивание отдельных объектов.\n\nВкл: объекты не меняют цвет (можно потерять подсветку состояний).\nВыкл: как в игре. На FPS почти не влияет.
+Bullet impact effects where bullets hit. Off raises FPS.	Искры и следы там, куда попадают пули.\n\nВкл: попадания заметнее.\nВыкл: больше FPS.
+Draws ropes translucent where the material allows.	Канаты рисуются полупрозрачными, где это позволяет материал.\n\nВкл: сквозь канаты лучше видно.\nВыкл: как обычно. На FPS почти не влияет.
+Ropes collide with the world. Off can let ropes clip geometry.	Канаты сталкиваются с предметами на карте.\n\nВкл: не проваливаются сквозь стены, чуть нагружают процессор.\nВыкл: чуть легче процессору, канаты могут проходить сквозь предметы.
+Rope subdivision. Higher is smoother, stock is 2.	Из скольких кусочков состоит канат. В игре — 2.\n\n▲ Больше: канаты плавнее, чуть меньше FPS.\n▼ Меньше: угловатые, чуть больше FPS.
+Ropes farther than this skip wind simulation. Stock is 1000.	Канаты дальше этого расстояния не качаются от ветра. В игре — 1000.\n\n▲ Больше: качаются и вдали, чуть нагружает процессор.\n▼ Меньше: легче процессору.
+Wind strength on grass and trees. 0 stops all motion.	Сила ветра на траве и деревьях.\n\n▲ Больше: сильнее колышется.\n▼ 0: всё стоит неподвижно, меньше отвлекает.
+Horizontal resolution of the wind simulation. Stock is 256.	Подробность расчёта ветра. В игре — 256.\n\n▲ Больше: ветер на траве разнообразнее, чуть меньше FPS.\n▼ Меньше: проще движение, чуть больше FPS.
+Smooths wind changes over time.	Ветер меняется плавно, а не рывками.\n\nВкл: мягкие движения травы.\nВыкл: движения резче. На FPS почти не влияет.
+Static geometry renders into different sun shadow cascades. A shadow quality scalpel from the Performance preset.	Неподвижные объекты рисуют тени от солнца в другие «слои» — приём из набора «Больше FPS».\n\nВкл: меньше работы на тени, немного больше FPS, тени вдали грубее.\nВыкл: тени как в игре.
+Animated vertex data follows the redirected cascades too.	То же перенаправление теней, но и для анимированных объектов.\n\nВкл: чуть больше FPS (имеет смысл вместе с упрощёнными тенями).\nВыкл: как в игре.
+Translucent objects such as glass cast sun shadows.	Тени от стекла и других прозрачных предметов.\n\nВкл: красивее.\nВыкл: чуть больше FPS.
+Alpha-tested objects such as foliage and fences cast sun shadows.	Тени от листвы, заборов и решёток.\n\nВкл: красивее.\nВыкл: больше FPS, особенно у деревьев.
+Map lights take shadow visibility from precomputed data.	Лампы берут тени из заранее посчитанных данных.\n\nВкл: меньше расчётов, FPS выше.\nВыкл: тени считаются заново, FPS ниже.
+Lets time-sliced shadow maps change size as needed.	Карты теней, обновляемые по частям, могут менять размер.\n\nВкл: игра сама экономит на тенях.\nВыкл: размер постоянный. Заметной разницы обычно нет.
+Motion vectors for instanced meshes, used by temporal effects.	Данные о движении одинаковых объектов для сглаживания и апскейла.\n\nВкл: меньше шлейфов за движущимися объектами.\nВыкл: чуть больше FPS, возможны шлейфы.
+Detail changes fade with dithering. Off pops between detail levels.	Смена детализации происходит плавно.\n\nВкл: объекты вдали меняются мягко.\nВыкл: «прыгают» между уровнями, чуть больше FPS.
+Shadow draws of different materials batch together.	Тени от разных материалов рисуются общими пачками.\n\nВкл: меньше нагрузка на процессор.\nВыкл: как без объединения, чуть ниже FPS.
+Forces one display list per render layer.	Один список отрисовки на слой (техническая настройка).\n\nВкл: иногда чуть легче процессору.\nВыкл: как в игре. Разница маленькая.
+Enables the constant and slope shadow bias values below.	Включает ваши значения «поправки теней» ниже.\n\nВкл: работают значения ниже (можно убрать полосы и «отрыв» теней).\nВыкл: игра ставит их сама.
+Internal GPU memory model for texture budgeting.	Как игра считает свободную видеопамять для текстур.\n\nЛучше оставить как есть: на FPS почти не влияет.
+Skips invisible objects while updating scene objects.	Не обновлять объекты, которых не видно.\n\nВкл: меньше нагрузка на процессор.\nВыкл: обновляется всё, FPS может быть ниже.
+Queues render views earlier in the frame.	Процессор готовит части кадра раньше.\n\nВкл: может дать более ровные кадры.\nВыкл: как в игре. Эффект зависит от компьютера.
+Alternative orientation for impact decals.	Другой поворот следов от пуль на поверхностях.\n\nМеняет только вид следов, на FPS не влияет.
+Bounds how long a particle simulation job may run.	Ограничивает время на расчёт эффектов.\n\nВкл: меньше просадок в замесах, часть эффектов может обновляться реже.\nВыкл: эффекты считаются полностью.
+Waits for particle jobs as late as possible in the frame.	Ждать расчёт эффектов как можно позже в кадре.\n\nВкл: процессор меньше простаивает, возможно чуть больше FPS.\nВыкл: как в игре.
+Updates particles during frames that only render.	Обновлять эффекты и в кадрах, где только рисуется картинка.\n\nВкл: эффекты двигаются плавнее, чуть нагружает процессор.\nВыкл: чуть больше FPS.
+Draws UI box shadows without a composition layer.	Тени окошек в меню без отдельного слоя.\n\nВлияет только на меню; разница в FPS очень маленькая.
+Skips UI descendant filtering during paint.	Пропускает часть обработки при отрисовке меню и HUD.\n\nВкл: чуть легче интерфейс, возможны мелкие огрехи.\nВыкл: как в игре.
+Off lets the UI reuse render targets between frames.	Интерфейс может повторно использовать уже нарисованное.\n\nВкл: меню перерисовывается заново (меньше FPS).\nВыкл: как в игре, быстрее.
+Rebuilds bottom level ray tracing acceleration structures dynamically.	Для трассировки лучей: перестраивать двигающиеся объекты на ходу.\n\nВкл: отражения движущихся объектов точнее, меньше FPS.\nВыкл: больше FPS. Без трассировки лучей не влияет.
+Forces the default ray tracing hit group for all materials.	Для трассировки лучей: считать все поверхности одинаковыми.\n\nВкл: проще расчёт, отражения грубее.\nВыкл: как в игре. Без трассировки лучей не влияет.
+Receiver plane bias for back faces of transmissive surfaces.	Поправка света на обратной стороне просвечивающих поверхностей (листья, ткань).\n\nМеняет только вид таких поверхностей, на FPS не влияет. Лучше не трогать.
+Sun shadow atlas width override. Default is automatic.	Ширина общей «картинки», куда рисуются тени от солнца.\n\n▲ Больше: тени чётче, меньше FPS и больше памяти.\n▼ Меньше: тени грубее, FPS выше. «Стандартно» — сама.
+Sun shadow atlas height override. Default is automatic.	Высота общей «картинки», куда рисуются тени от солнца.\n\n▲ Больше: тени чётче, меньше FPS и больше памяти.\n▼ Меньше: тени грубее, FPS выше. «Стандартно» — сама.
+Forces sun cascade resolution. 0 breaks sun shadows.	Свой размер карты теней солнца.\n\n▲ Больше: тени чётче, FPS ниже.\n▼ Меньше: FPS выше, тени грубее. 0 ломает тени.
+Sun shadow cascade cross fade. 0 makes hard seams.	Плавный стык между зонами теней.\n\n▲ Больше: переход незаметнее.\n▼ 0: видны резкие границы. На FPS почти не влияет.
+Sun shadow distance fade override.	Где тени от солнца начинают растворяться вдали.\n\nМеняет плавность исчезания дальних теней, на FPS влияет мало.
+Sun shadow softness override. Default is automatic.	Мягкость краёв теней от солнца.\n\n▲ Больше: тени мягче.\n▼ Меньше: тени резче. На FPS влияет мало.
+Which cascades render static geometry when the redirect toggle is on.	Какие зоны теней рисуют неподвижные объекты, когда включены «упрощённые тени».\n\n▲ Больше зон: тени подробнее, меньше FPS.\n▼ Меньше: больше FPS.
+Screen size LOD scale override. Default lets the video preset choose.	Когда объекты переходят на упрощённую модель.\n\n▲ Больше: проще модели раньше — больше FPS, хуже детали вдали.\n▼ Меньше: детальнее, FPS ниже. «Стандартно» — по пресету.
+LOD bias for instanced meshes.	То же для одинаковых повторяющихся объектов.\n\n▲ Больше: они упрощаются раньше, больше FPS.\n▼ Меньше: детальнее, FPS ниже.
+LOD bias for instanced meshes in shadow maps.	То же для теней от одинаковых объектов.\n\n▲ Больше: тени проще, больше FPS.\n▼ Меньше: тени точнее, FPS ниже.
+Share of the LOD transition that is dithered.	Какая часть перехода между моделями делается плавно.\n\n▲ Больше: смена деталей мягче.\n▼ 0: деталь меняется скачком. На FPS почти не влияет.
+Screen size where ground clutter is drawn at full density.	С какого размера на экране мелочь на земле видна полностью.\n\n▲ Больше: мелочи меньше, FPS чуть выше.\n▼ Меньше: гуще вдали, FPS ниже.
+Screen size below which ground clutter is not drawn.	Мелочь на земле меньше этого размера не рисуется.\n\n▲ Больше: пропадает раньше — больше FPS.\n▼ Меньше: видно дальше, FPS ниже.
+Distance where ambient occlusion proxies are culled.	Дальше этого расстояния не считается мягкое затенение под объектами.\n\n▲ Больше: затенение дальше, чуть меньше FPS.\n▼ Меньше: больше FPS.
+Grazing angle cutoff for impact decals.	Под каким острым углом перестают появляться следы от пуль.\n\nМеняет только следы от пуль, на FPS почти не влияет.
+Variance of the impact decal grazing cutoff.	Разброс этого угла для следов от пуль.\n\nМеняет только следы от пуль, на FPS почти не влияет.
+Texture layers per particle. Below 4 breaks some materials.	Сколько слоёв текстур у одной частицы эффекта.\n\n▲ Больше: эффекты как задуманы.\n▼ Меньше 4: чуть больше FPS, но часть эффектов выглядит сломанной.
+Base depth bias for sun shadows. Performance is 0, which invites shadow acne.	Основная поправка глубины теней от солнца.\n\n▲ Больше: нет ряби на поверхностях, но тень может «отрываться».\n▼ 0: возможны полосы и рябь на тенях. На FPS не влияет.
+Slope-scaled sun shadow bias. Performance is 0.01, near acne.	Поправка теней на наклонных поверхностях.\n\n▲ Больше: меньше ряби на склонах, тени чуть смещаются.\n▼ Меньше: возможна рябь. На FPS не влияет.
+Objects smaller than this in texels skip sun shadows.	Мелкие объекты ниже этого размера не отбрасывают тень от солнца.\n\n▲ Больше: меньше мелких теней, больше FPS.\n▼ Меньше: тени есть у мелочи, FPS ниже.
+Shadow map size for a screen filling dynamic light.	Размер тени от источника света, занимающего весь экран.\n\n▲ Больше: чётче, меньше FPS.\n▼ Меньше: грубее, больше FPS.
+Step size for dynamically sized shadow maps.	Шаг, с которым меняется размер таких теней.\n\nТехническая настройка, разницы на глаз и в FPS почти нет.
+Subsurface scattering samples on skin. Documented range is 3 to 15.	Сколько проб на «просвечивание» кожи (от 3 до 15).\n\n▲ Больше: кожа мягче, чуть меньше FPS.\n▼ Меньше: чуть больше FPS.
+Reflection cubemap normalization cap.	Предел яркости отражений.\n\n▲ Больше: отражения могут быть ярче.\n▼ Меньше: приглушённее. На FPS не влияет.
+Roughness where cubemap normalization starts.	С какой шероховатости поверхности начинается выравнивание отражений.\n\nМеняет только вид отражений, на FPS не влияет.
+Size cull threshold scale for instanced meshes.	Когда одинаковые объекты перестают рисоваться из-за малого размера.\n\n▲ Больше: мелкое пропадает раньше — больше FPS.\n▼ Меньше: видно дальше, FPS ниже.
+Size cull threshold scale for instanced meshes in shadows.	То же для теней от этих объектов.\n\n▲ Больше: мелкие тени пропадают раньше — больше FPS.\n▼ Меньше: теней больше, FPS ниже.
+Object count threshold for batching render layers.	Со скольких объектов объединять слои в пачку.\n\nТехническая настройка для процессора. Лучше не трогать.
+Object count threshold for batching full sort layers.	То же для слоёв с полной сортировкой.\n\nТехническая настройка для процессора. Лучше не трогать.
+Framebuffer copies per render layer. 0 can break refraction.	Сколько копий кадра делается для эффектов преломления.\n\n▲ Больше: стекло и искажения правильнее, меньше FPS.\n▼ 0: чуть быстрее, но преломление может сломаться.
+Constant shadow depth bias, used with the override toggle.	Постоянная поправка теней (если включена своя поправка).\n\n▲ Больше: меньше ряби, тень может «отрываться».\n▼ Меньше: возможна рябь. На FPS не влияет.
+Slope-scaled shadow bias, used with the override toggle.	Поправка теней на склонах (если включена своя поправка).\n\n▲ Больше: меньше ряби на склонах.\n▼ Меньше: возможна рябь. На FPS не влияет.
+Soft contact shadows under objects start at this distance.	С какого расстояния начинаются мягкие тени под объектами.\n\n▲ Больше: затенение начинается дальше.\n▼ Меньше: ближе. На FPS влияет мало.
+Box ambient occlusion proxies start at this distance.	То же для затенения от коробчатых объектов.\n\n▲ Больше: начинается дальше.\n▼ Меньше: ближе. На FPS влияет мало.
+Ambient strength for proxies without their own.	Яркость фонового затенения у объектов без своей настройки.\n\n▲ Больше: затенённые места светлее или темнее — меняется только вид.\n▼ На FPS не влияет.
+Screen size above which particles are culled.	Частицы меньше этого размера на экране не рисуются.\n\n▲ Больше: пропадает больше мелких частиц — больше FPS.\n▼ Меньше: эффекты полнее, FPS ниже.
+Minimum dimension for temporary UI composition layers.	Наименьший размер временных слоёв интерфейса.\n\nТехническая настройка меню, разницы на глаз и в FPS нет.
+Frames cleared after a device restore, such as alt tab.	Сколько кадров очищать после сворачивания игры (Alt+Tab).\n\n▲ Больше: меньше мусора на экране после Alt+Tab.\n▼ На FPS в игре не влияет.
+Texture resolution for ray traced effects.	Разрешение текстур для эффектов трассировки лучей.\n\n▲ Больше: отражения чётче, меньше FPS и больше памяти.\n▼ Меньше: больше FPS. Без трассировки не влияет.
+Paces CPU and GPU work across the frame. Off can raise FPS but adds jitter. Applied when the settings close.	Равномерно распределяет работу процессора и видеокарты по кадру. Применяется после закрытия настроек.\n\nВкл: ровные кадры без дрожания.\nВыкл: может дать больше FPS, но картинка дёргается.
+Moves the low latency sleep after the client tick. Only acts with low latency modes on. Applied when the settings close.	Переносит паузу режима низкой задержки на другое место кадра. Действует только при включённой низкой задержке. Применяется после закрытия настроек.\n\nВлияет на отзывчивость мыши, на FPS почти нет.
+Milliseconds the engine sleeps per frame while the window is unfocused. 0 keeps rendering at full speed and uses more power. Stock is 20.	Сколько миллисекунд игра «спит» каждый кадр, когда окно свёрнуто. В игре — 20.\n\n▲ Больше: свёрнутая игра меньше грузит компьютер.\n▼ 0: работает на полной скорости и ест энергию.
+Keeps heroes at maximum model detail at any distance. Costs FPS.	Герои всегда с самой подробной моделью, даже вдали.\n\nВкл: герои чёткие на любом расстоянии, меньше FPS.\nВыкл: больше FPS.
+Corpse limit. -1 is unlimited; high counts cost FPS.	Сколько тел может лежать на карте. -1 — без ограничений.\n\n▲ Больше: больше тел, меньше FPS в замесах.\n▼ Меньше: больше FPS.
+Blood on hits.	Кровь при попаданиях.\n\nВкл: попадания заметнее.\nВыкл: чище экран и чуть больше FPS.
+Grass detail. Lower is faster.	Подробность травы.\n\n▲ Выше: гуще и красивее, меньше FPS.\n▼ Ниже: больше FPS, врагов в траве видно лучше.
+Alien blood on hits.	Кровь пришельцев при попаданиях.\n\nВкл: эффект есть.\nВыкл: чуть больше FPS.
+Alien body parts on kills.	Части тел пришельцев при убийстве.\n\nВкл: эффект есть.\nВыкл: чуть больше FPS.
+Human body parts on kills.	Части тел людей при убийстве.\n\nВкл: эффект есть.\nВыкл: чуть больше FPS.
+Ambient occlusion on hair.	Затенение внутри причёсок.\n\nВкл: волосы объёмнее.\nВыкл: чуть больше FPS.
+Light passing through hair from behind.	Свет проходит сквозь волосы сзади.\n\nВкл: красивее.\nВыкл: чуть больше FPS.
+Hair shadows built in the shadow tile pass.	Тени от волос.\n\nВкл: красивее.\nВыкл: чуть больше FPS.
+Resolution of blood and impact decals on characters. Stock is 1024.	Чёткость следов крови и попаданий на персонажах. В игре — 1024.\n\n▲ Больше: следы чётче, больше памяти.\n▼ Меньше: следы мыльнее, экономит память.
+Facial expressions. Off leaves faces static.	Мимика героев.\n\nВкл: лица двигаются.\nВыкл: лица застывшие, чуть легче процессору.
+Smooth lighting on morphing models such as combatants.	Ровное освещение на меняющих форму моделях (солдаты и т. п.).\n\nВкл: красивее.\nВыкл: чуть больше FPS.
+Collapsed HUD shows a thin health bar above your abilities. Hold Tab for the full health bar and HUD details.	Свёрнутый HUD: тонкая полоска здоровья над способностями. Tab — полная полоска и подробности.\n\n«Свёрнутые панели»: на экране свободнее, подробности по Tab.\nСтандартно: обычный HUD. На FPS почти не влияет.
+Boxes over heads instead of bars. Ten boxes per row; large units use three rows. Follows Accessibility colors.	Квадратики над головами вместо полосок: по десять в ряд, у крупных целей три ряда. Цвета — из настроек доступности.\n\nМеняет только вид здоровья над головой.
+Old bars replaces the Weapon, Spirit and Vitality badges with old-style investment bars. Hover for stats. Hidden removes them.	Старые полоски вместо значков Оружия, Духа и Живучести (наведите — статы). «Скрыто» убирает их.\n\n«Как в игре»: значки.\n«Старые полоски»: привычные полоски вложений.\n«Скрыто»: ничего не показывать.
+Hides the stat list and investment badges at the left of the HUD. Alt, Tab and the shop still show them.	Прячет список характеристик и значки вложений слева. По Alt, Tab и в магазине они видны.\n\n«Показывать»: статы всегда перед глазами.\n«Скрывать»: экран свободнее.
+Default keeps all icons under the crosshair. Classic moves them by the health bar. The other options keep only the chosen type under the crosshair.	Где показывать значки эффектов: все под прицелом, у полоски здоровья (классика) или под прицелом только выбранный тип.\n\nПо умолчанию: все значки под прицелом.\n«Как раньше»: у полоски здоровья.\n«Ослабления по центру»: под прицелом только вредные эффекты.\n«Усиления по центру»: под прицелом только полезные.
+Shows the cooldown number under a portrait when the top bar shows an ultimate cooling down. Tab hides the number.	Показывает под портретом, сколько секунд осталось до ульты, когда в верхней панели видно, что она перезаряжается.\n\n«Секунды»: целые числа, читать проще.\n«С десятыми долями»: точнее, цифры мелькают чаще.
+Formats cooldowns of at least one minute as minutes and seconds, such as 2:00.	Перезарядку от минуты показывать как минуты и секунды, например 2:00.\n\nМеняет только формат числа.
+Shows seconds on individual timed ability rings, including turrets and helpers. Ambiguous helper actions keep the stock ring.	Секунды на кольцах способностей с таймером, включая турели и помощников.\n\nВкл: видно точное время.\nВыкл: только кольцо.
+Hides the red message under the crosshair when a cast fails, such as Not enough stamina.	Прячет красное сообщение под прицелом, когда способность не сработала (например, «не хватает выносливости»).\n\nВкл: экран чище.\nВыкл: видно причину отказа.
+Marks silenced or disarmed abilities and items with a red frame and keeps their art readable.	Заглушённые и отключённые способности и предметы помечаются красной рамкой.\n\n«Заметнее»: красная рамка, сразу видно, что не работает.\nСтандартно: как в игре.
+Hides the cosmetic ability slot next to the item slots.	Прячет ячейку косметической способности рядом с предметами.\n\nМеняет только вид HUD.
+Hides the district and building name next to the minimap.	Прячет название района и здания у мини-карты.\n\nМеняет только вид HUD.
+Scales floating damage and heal numbers. Stock keeps the game size; crits and self damage stay larger than normal hits.	Размер цифр урона и лечения над целями. Критические и урон по вам остаются крупнее обычных.\n\n▲ Больше: цифры крупнее.\n▼ Меньше: меньше мешают обзору.
+Horizontal shift from the normal hit position, in HUD pixels. Negative moves left.	Сдвиг цифр урона по горизонтали (в пикселях).\n\n▲ Плюс: правее.\n▼ Минус: левее.
+Vertical shift from the normal hit position, in HUD pixels. Negative moves down.	Сдвиг цифр урона по вертикали (в пикселях).\n\n▲ Плюс: выше.\n▼ Минус: ниже.
+Hides the number for each individual hit. Combined totals still show.	Прячет цифры каждого отдельного попадания, суммы остаются.\n\nВкл: меньше цифр на экране.\nВыкл: видно каждое попадание.
+Hides damage numbers on troopers.	Прячет цифры урона по солдатам.\n\nВкл: экран чище на линии.\nВыкл: видно урон по солдатам.
+Shows the health regen stat in amber while the game counts you as in combat. Hidden side stats hide it too.	Пока игра считает вас в бою, восстановление здоровья показано жёлтым.\n\nВкл: видно, в бою вы или нет. Не видно, если статы слева скрыты.
+Shows player names under the top-bar portraits without holding Tab.	Имена игроков под портретами сверху без нажатия Tab.\n\n«Только когда нажат Tab»: как в игре, экран чище.\n«Всегда»: имена видны постоянно.
+Shows the zip-line boost icon and its cooldown at all times instead of only in the detail view.	Значок и перезарядка ускорения на тросе видны всегда, а не только в подробном виде.\n\n«Подробный вид»: как в игре, только по запросу.\nВсегда: значок и перезарядка перед глазами.
+Draws the Shiv execute marker in red with a thicker frame.	Метка добивания Шива — красная с толстой рамкой.\n\n«Сильнее»: красная метка, толстая рамка — заметнее.\nСтандартно: как в игре.
+Opacity of the souls counter.	Прозрачность счётчика душ.\n\n▲ Больше: ярче счётчик.\n▼ Меньше: прозрачнее, меньше отвлекает.
+Distance of the chat box from the bottom of the screen. Default is 200 px.	Насколько высоко от низа экрана стоит чат (в игре 200 пикселей).\n\n▲ Больше: чат выше.\n▼ Меньше: чат ниже.
+Color of full stamina pips. Charging, draining and blocked pips keep their stock colors.	Цвет полных делений выносливости. Остальные состояния — как в игре.\n\n«Голубой», «Зелёный» и другие: меняется только цвет делений, на FPS не влияет.
+Moves the minimap to the lower left of the screen. Item slots move to the right.	Мини-карта в левом нижнем углу, ячейки предметов уезжают вправо.\n\nМеняет только расположение.
+Size of the minimap in the HUD corner. The targeting map keeps its stock size.	Размер мини-карты в углу. Большая карта не меняется.\n\n▲ Больше: лучше видно карту, меньше обзора.\n▼ Меньше: наоборот.
+Choose when to show the build suggestion. When affordable highlights the eligible pip or free unlock.	Когда показывать подсказку сборки. «Когда хватает денег» подсвечивает доступное улучшение.\n\n«Всегда, кроме уличной драки»: подсказка видна постоянно.\n«Когда хватает очков»: только когда есть что прокачать.
+The marker shown on a hit. Compact is a short bar closer to the center. Wide starts where the stock marker starts and reaches further out.	Метка попадания: «Компактная» — короткие чёрточки ближе к центру, «Широкая» — дальше и длиннее.\n\nМеняет только вид метки.
+The color of the critical hit marker.	Цвет метки критического попадания.\n\nМеняет только цвет.
+Bar length of the compact hit marker. 0 keeps the preset length.	Длина чёрточек компактной метки попадания. 0 — стандартная длина набора.\n\n▲ Больше: метка длиннее и заметнее.\n▼ Меньше: короче.
+How long the hit marker stays on screen. Stock is 0.1 seconds.	Сколько секунд метка попадания остаётся на экране (в игре 0.1).\n\n▲ Больше: видна дольше.\n▼ Меньше: исчезает быстрее.
+Shows the ammo tick ring around the crosshair at all times.	Кольцо патронов вокруг прицела видно всегда.\n\nВкл: патроны перед глазами.\nВыкл: прицел чище.
+The critical health warning on unit nameplates.	Значок «критически мало здоровья» над целями.\n\nВкл: видно, кого можно добить.\nВыкл: экран чище.
+Show or hide the division lines on native overhead health bars. Classic boxes are unaffected.	Деления на полосках здоровья над головами (на классические квадратики не влияет).\n\n«Как в игре»: обычный порядок.\n«В линию», «Столбиком», «Сеткой», «Дугой»: значки встают так, как написано. Меняется только вид.
+The numeric health value on unit nameplates.	Число здоровья над целями.\n\n«Показывать всегда»: полоска эффектов предметов не исчезает.\nСтандартно: появляется, когда нужно.
+The nameplate shakes while the unit takes damage.	Табличка над целью трясётся, когда та получает урон.\n\n«По кругу»: значки круглые.\nСтандартно: как в игре. Меняется только вид.
+The stock nameplate tilts names and health numbers counterclockwise. Straight levels them.	В игре имена и числа здоровья наклонены; можно выровнять.\n\nМеняет только наклон.
+The eye next to each hero health bar tracks their ultimate: open when ready, closed while charging.	Глаз у полоски здоровья показывает ульту: открыт — готова, закрыт — заряжается.\n\n«Красный», «Жёлтый» и другие: меняется только цвет метки.
+Below 20 percent enemy health, pulse the modern bar outline and eye or highlight the remaining classic health boxes.	Когда у врага меньше 20% здоровья, полоска мигает или подсвечиваются оставшиеся квадратики.\n\nВкл: сразу видно, кого добивать.\nВыкл: как в игре.
+The glow around troopers. Disabling can raise FPS.	Свечение вокруг солдат.\n\nВкл (свечение отключено): может дать больше FPS, солдат видно хуже.\nВыкл: как в игре.
+The glow around friendly troopers. Stock is already off except through walls while laning.	Свечение вокруг союзных солдат. В игре оно и так видно только сквозь стены на линии.\n\nВкл (отключено): союзных солдат не видно сквозь стены.\nВыкл: как в игре.
+The glow around bosses and walkers. Disabling can raise FPS.	Свечение вокруг боссов и ходячих.\n\nВкл (отключено): может дать больше FPS.\nВыкл: как в игре.
+The damage direction portraits shown behind walls.	Портреты за стенами, показывающие, откуда урон.\n\nВкл (отключено): экран чище, но хуже видно, кто бьёт.\nВыкл: как в игре.
+The glow on world health bars. Off draws them flat.	Свечение полосок здоровья над целями.\n\nВкл: полоски заметнее.\nВыкл: плоские, чуть больше FPS.
+Red part of the glow color of items on the ground that are far from you.	Сколько красного в подсветке дальних предметов на земле.\n\n▲ Больше: краснее.\n▼ Меньше: меньше красного.
+Green part of the glow color of items on the ground that are far from you.	Сколько зелёного в подсветке дальних предметов на земле.\n\n«С наклоном»: как в игре.\n«Ровно»: имя и числа читать проще.
+Blue part of the glow color of items on the ground that are far from you.	Сколько синего в подсветке дальних предметов на земле.\n\n▲ Больше: синее.\n▼ Меньше: меньше синего.
+Turns off the idle camera wobble.	Отключает покачивание камеры, когда стоишь.\n\n«Сильнее обычного»: полоска мигает или подсвечивается — сразу видно, кого добивать.\nСтандартно: как в игре.
+Strength of the screen shake on melee hits. Stock is 0.55.	Сила тряски экрана при ударах в ближнем бою (в игре 0.55).\n\n▲ Больше: трясёт сильнее.\n▼ 0: не трясёт.
+Length of the screen shake on melee hits. Stock is 0.1 seconds.	Как долго трясётся экран при ударах (в игре 0.1 с).\n\n▲ Больше: дольше трясёт.\n▼ Меньше: короче.
+How fast particle effects play. 1 is normal speed.	Скорость проигрывания эффектов. 1 — обычная.\n\n▲ Больше: эффекты проходят быстрее.\n▼ Меньше: медленнее. Влияет на то, как читаются способности.
+Animations and transitions in menus. Off saves some CPU.	Анимации и переходы в меню.\n\nВкл: меню красивее.\nВыкл: чуть легче процессору, меню открывается резче.
+Turns off blur behind menus. Saves some GPU.	Отключает размытие фона за меню.\n\nВкл (отключено): чуть легче видеокарте в меню.\nВыкл: фон за меню размыт.
+Drop shadows on menus and panels. Disabling saves some GPU.	Тени под окошками меню и панелями.\n\nВкл (отключено): чуть легче видеокарте.\nВыкл: как в игре.
+Enables the Steam Audio room reverb processor.	Эхо помещения (Steam Audio).\n\nВкл: звук объёмнее, чуть нагружает процессор.\nВыкл: звук суше, шаги разобрать проще.
+Reverb output in decibels. Stock is -6.	Громкость эха в децибелах (в игре -6).\n\n▲ Больше: эхо громче.\n▼ Меньше: тише.
+Plays the audio effect when health is lost.	Звук, когда теряешь здоровье.\n\nВкл: слышно, что по вам попали.\nВыкл: тише.
+Volume of character voice lines.	Громкость реплик героев.\n\n▲ Больше: реплики громче.\n▼ Меньше: тише, шаги и способности слышнее.
+Volume of room echo and filters.	Громкость эха и фильтров помещения.\n\n▲ Больше: сильнее эффект комнаты.\n▼ Меньше: звук чище.
+Volume of other sounds while ducking is active.	Насколько громко остаётся всё остальное, когда игра приглушает звуки ради важного.\n\n▲ Больше: приглушает слабее.\n▼ Меньше: важные звуки выделяются сильнее.

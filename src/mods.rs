@@ -249,6 +249,19 @@ impl Store {
         Ok(out)
     }
 
+    /// Мод из списка, который меняет почти те же файлы (от 80%): второй такой ставить незачем.
+    pub fn twin<'a>(&self, items: &'a [Value], e: &Value) -> Option<&'a Value> {
+        let mine = self.paths(e);
+        let a: BTreeSet<&String> = mine.iter().collect();
+        items.iter().filter(|x| s(x, "id") != s(e, "id")).find(|x| {
+            let b = self.paths(x);
+            // почти одинаковые списки, или крупный мод целиком входит в другой («Settings Plus» и «... Cuts»);
+            // мелкий мод внутри большого — не копия, о нём скажет проверка конфликтов
+            let (both, small, big) = (b.iter().filter(|p| a.contains(p)).count(), a.len().min(b.len()), a.len().max(b.len()));
+            small > 0 && (both * 5 >= big * 4 || small >= 20 && both * 5 >= small * 4)
+        })
+    }
+
     pub fn remove(&self, items: &mut Vec<Value>, id: &str) {
         if let Some(i) = items.iter().position(|e| s(e, "id") == id) {
             let e = items.remove(i);
@@ -404,6 +417,10 @@ mod t {
             e["enabled"] = true.into();
         }
         assert_eq!((slot(&items[0]), slot(&items[1])), (30, 31));
+        let name = |e: Option<&Value>| e.map(|e| s(e, "id").to_string());
+        let copy = st.add_file(&mut items, &format!("{d}/a.vpk"), &d, &owned).unwrap().remove(0);
+        assert_eq!(name(st.twin(&items, &copy)), name(items.first()));
+        st.remove(&mut items, s(&copy, "id"));
         let (a, b) = (items[0].clone(), items[1].clone());
         assert_eq!(st.dropped(&items, &b, true).into_iter().collect::<Vec<_>>(), vec!["sounds/x.vsnd_c"]);
         assert!(st.dropped(&items, &a, true).is_empty());

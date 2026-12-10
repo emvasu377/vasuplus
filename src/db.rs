@@ -184,6 +184,20 @@ fn install(m: &mut Main, kind: String, rid: i64, name: String) {
     });
 }
 
+/// Моды, отмеченные при первой установке, включаются; остальные из списка остаются выключенными. В игру всё уходит по «Применить».
+pub fn install_extras(m: &mut Main, names: Vec<String>) {
+    for e in m.eng.items_mut() {
+        let title = match mods::s(e, "title") { "" => mods::s(e, "name"), x => x };
+        if let Some(x) = engine::EXTRAS.iter().find(|x| **x == title) {
+            let on = names.iter().any(|n| n == x);
+            e["enabled"] = on.into();
+        }
+    }
+    m.mods_changed();
+    if !names.is_empty() {
+        msg_info("Ваши моды готовы. Закройте Deadlock и нажмите «Применить», чтобы они попали в игру.");
+    }
+}
 /// Качает файлы по очереди; done — id уже добавленных, в игру всё применяется после последнего.
 fn download(m: &mut Main, kind: String, rid: i64, name: String, mut rest: Vec<(String, u64, String)>, mut done: Vec<String>) {
     if rest.is_empty() {
@@ -239,11 +253,11 @@ fn download(m: &mut Main, kind: String, rid: i64, name: String, mut rest: Vec<(S
                         m.log(format!("из базы: {} ({}), будет в pak{:02}", mods::s(&e, "name"), mods::s(&e, "kind"), mods::slot(&e)));
                     }
                     m.db.busy.remove(&key);
-                    if rest.is_empty() {
+                    if !rest.is_empty() {
+                        download(m, kind, rid, name, rest, done);
+                    } else {
                         warn_problems(m, &done);
                         m.apply_mods();
-                    } else {
-                        download(m, kind, rid, name, rest, done);
                     }
                 }
             }
@@ -829,9 +843,11 @@ fn pick_window(m: &mut Main, ctx: &egui::Context) {
 
 // ---- «Установленные» ----
 
-/// Раздел «Чужие моды» во вкладке «Мои моды»: добавленные, скачанные и забранные из addons.
-pub fn installed_section(m: &mut Main, ui: &mut Ui) {
-    my_tiles(m, ui)
+/// Набор VASU+ живёт во вкладке «EMVASU mods» (свои по имени, вшитые чужие по странице GameBanana), остальное в «Мои моды».
+const EMVASU: &[&str] = &["EMVASU outlines", "VASU+ Hit Flash"];
+
+fn in_emvasu(e: &Value) -> bool {
+    EMVASU.contains(&mods::s(e, "name")) || engine::BUNDLED.iter().any(|b| b.1 == mods::s(e, "gb"))
 }
 
 enum Entry {
@@ -863,7 +879,7 @@ fn short(s: &str, n: usize) -> String {
 }
 
 /// Плитка: картинка, переключатель (если есть), имя, начало описания. Возвращает (открыть, новое значение тумблера).
-fn tile(ui: &mut Ui, w: f32, img: Option<&str>, title: &str, text: &str, tag: &str, status: &str, on: Option<bool>) -> (bool, Option<bool>) {
+fn tile(ui: &mut Ui, w: f32, img: Option<&str>, title: &str, text: &str, tag: &str, status: &str, on: Option<bool>, del: bool) -> (bool, Option<bool>, bool) {
     let (rect, resp) = ui.allocate_exact_size(Vec2::new(w, 268.0), Sense::click());
     let resp = resp.on_hover_cursor(egui::CursorIcon::PointingHand);
     ui.painter().rect_filled(rect, CornerRadius::same(14), if resp.hovered() { hex(0x261e23) } else { CARD });
@@ -879,7 +895,7 @@ fn tile(ui: &mut Ui, w: f32, img: Option<&str>, title: &str, text: &str, tag: &s
         }
     }
     c.add_space(6.0);
-    let mut newv = None;
+    let (mut newv, mut trash) = (None, false);
     c.horizontal(|ui| {
         let mut v = on.unwrap_or(false);
         if on.is_some() {
@@ -888,14 +904,20 @@ fn tile(ui: &mut Ui, w: f32, img: Option<&str>, title: &str, text: &str, tag: &s
             }
         }
         ui.label(tb(status, 12.0, if on == Some(true) || (on.is_none() && !status.starts_with("Выкл")) { ACCT } else { MUT }));
-        ui.with_layout(Layout::right_to_left(Align::Center), |ui| badge(ui, tag, "acc"));
+        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+            if del {
+                trash = pill_btn(ui, "🗑", CARD2, BAD, 13.0, Vec2::new(7.0, 3.0)).on_hover_text(crate::i18n::tr("Удалить мод")).clicked();
+            }
+            badge(ui, tag, "acc");
+        });
     });
     c.add(egui::Label::new(tb(title, 15.0, TXT)).truncate());
     c.add(egui::Label::new(t(short(text, 110), 12.5, MUT)).wrap());
-    (resp.clicked(), newv)
+    (resp.clicked() && !trash, newv, trash)
 }
 
-pub fn my_tiles(m: &mut Main, ui: &mut Ui) {
+/// `emv`: плитки вкладки «EMVASU mods» вместо «Мои моды».
+pub fn my_tiles(m: &mut Main, ui: &mut Ui, emv: bool) {
     if m.conf_ver != m.mods_ver {
         m.conf_ver = m.mods_ver;
         m.conf.clear();
@@ -909,10 +931,11 @@ pub fn my_tiles(m: &mut Main, ui: &mut Ui) {
         }
     }
     heading(ui, "Моды", "Нажмите на плитку: откроется мод с описанием и настройками. Тумблер на плитке включает мод сразу.");
-    let mut entries: Vec<Entry> = vec![Entry::Own("vin"), Entry::Own("haze"), Entry::Own("venator"), Entry::Own("violet"), Entry::Own("theme"), Entry::Own("voice")];
+    let own: &[&str] = if emv { &["vin", "haze", "venator", "violet", "theme", "voice"] } else { &[] };
+    let mut entries: Vec<Entry> = own.iter().map(|k| Entry::Own(k)).collect();
     let skip = engine::skipped();
     let mut add: Option<&str> = None;
-    for e in m.eng.items() {
+    for e in m.eng.items().iter().filter(|e| in_emvasu(e) == emv) {
         let gb = mods::s(e, "gb");
         let g = match mods::s(e, "group") {
             "" if !gb.is_empty() => format!("gb:{gb}"),
@@ -935,6 +958,8 @@ pub fn my_tiles(m: &mut Main, ui: &mut Ui) {
     let mut page: Option<(String, String)> = None;
     let mut untitled: Vec<String> = vec![];
     let mut acts: Vec<(String, bool)> = vec![];
+    // что просят удалить с плитки: название и id всех файлов
+    let mut trash: Option<(String, Vec<String>)> = None;
     egui::Grid::new("mod_tiles").spacing(Vec2::splat(12.0)).show(ui, |ui| {
         for (i, en) in entries.iter().enumerate() {
             match en {
@@ -944,20 +969,21 @@ pub fn my_tiles(m: &mut Main, ui: &mut Ui) {
                         "haze" => ("Хейза", "Скин и озвучка Kafka (Honkai Star Rail).", "Скин + звук", m.b("mod.haze") || m.b("mod.haze.voice"), Some(format!("{lib}/modimg/hz_0.jpg"))),
                         "venator" => ("Венатор", "Скин Viscount Quinn, Vampire Venator.", "Скин", m.b("mod.venator"), Some(format!("{lib}/modimg/vn_0.jpg"))),
                         "violet" => ("Виолет", "Tiger Slide Brush: тигр вместо кисти в скольжении.", "Скин", m.b("mod.violet"), Some(format!("{lib}/modimg/vt_0.jpg"))),
-                        "theme" => ("Розовая тема HUD", "Патроны, дуги стамины и круги способностей в мягкой розовой гамме.", "HUD", m.b("theme"), Some(format!("{lib}/modimg/theme_1.png"))),
+                        "theme" => ("Custom HUD colors", "Свои цвета патронов, дуг стамины и кругов способностей. По умолчанию мягкие розовые.", "HUD", m.b("theme"), Some(format!("{lib}/modimg/theme_1.png"))),
                         _ => ("Голосовые напоминания", "Голос заранее говорит, что скоро появится на карте. Озвучка Deadlock for Dummies.", "Звук", m.b("voice"), None),
                     };
                     let img = img.filter(|p| std::path::Path::new(p).is_file());
                     let missing = skip.iter().any(|s| s == k);
                     let (status, sw) = if missing { ("Не установлен: нажмите", None) } else { (if on { "Включён" } else { "Выключено" }, Some(on)) };
-                    let (o, nv) = tile(ui, w, img.as_deref(), title, text, badge, status, sw);
+                    let (o, nv, _) = tile(ui, w, img.as_deref(), title, text, badge, status, sw, false);
                     if o && missing { add = Some(k); } else if o { open = Some(format!("own:{k}")); }
                     if let Some(v) = nv { acts.push((format!("own:{k}"), v)); }
                 }
                 Entry::Item(e) => {
                     let on = mods::enabled(e);
                     let img = item_images(e);
-                    let (o, nv) = tile(ui, w, img.first().map(|s| s.as_str()), mods::s(e, "name"), mods::s(e, "note"), mods::s(e, "kind"), if on { "Включён" } else { "Выключено" }, Some(on));
+                    let (o, nv, del) = tile(ui, w, img.first().map(|s| s.as_str()), mods::s(e, "name"), mods::s(e, "note"), mods::s(e, "kind"), if on { "Включён" } else { "Выключено" }, Some(on), true);
+                    if del { trash = Some((mods::s(e, "name").to_string(), vec![mods::s(e, "id").to_string()])); }
                     if o { open = Some(format!("item:{}", mods::s(e, "id"))); }
                     if let Some(v) = nv { acts.push((format!("item:{}", mods::s(e, "id")), v)); }
                 }
@@ -975,7 +1001,8 @@ pub fn my_tiles(m: &mut Main, ui: &mut Ui) {
                     let img = item_images(&v[0]);
                     let kind = if v.len() > 1 { format!("{} файла", v.len()) } else { mods::s(&v[0], "kind").to_string() };
                     let names = v.iter().map(|x| mods::s(x, "name")).collect::<Vec<_>>().join(", ");
-                    let (o, nv) = tile(ui, w, img.first().map(|s| s.as_str()), title, &names, &kind, if on { "Включён" } else { "Выключено" }, Some(on));
+                    let (o, nv, del) = tile(ui, w, img.first().map(|s| s.as_str()), title, &names, &kind, if on { "Включён" } else { "Выключено" }, Some(on), true);
+                    if del { trash = Some((title.to_string(), v.iter().map(|x| mods::s(x, "id").to_string()).collect())); }
                     if o { page = Some((key.to_string(), title.to_string())); }
                     if let Some(on) = nv { acts.extend(v.iter().map(|x| (format!("item:{}", mods::s(x, "id")), on))); }
                 }
@@ -987,7 +1014,8 @@ pub fn my_tiles(m: &mut Main, ui: &mut Ui) {
                         None => "Выключено".to_string(),
                     };
                     let img = item_images(&v[0]);
-                    let (o, _) = tile(ui, w, img.first().map(|s| s.as_str()), &title, mods::s(&v[0], "note"), &format!("{} варианта", v.len()), &status, None);
+                    let (o, _, del) = tile(ui, w, img.first().map(|s| s.as_str()), &title, mods::s(&v[0], "note"), &format!("{} варианта", v.len()), &status, None, true);
+                    if del { trash = Some((title.clone(), v.iter().map(|x| mods::s(x, "id").to_string()).collect())); }
                     if o { open = Some(format!("grp:{g}")); }
                 }
             }
@@ -996,6 +1024,9 @@ pub fn my_tiles(m: &mut Main, ui: &mut Ui) {
             }
         }
     });
+    if let Some((title, ids)) = trash {
+        crate::app::ask("Удалить мод", &format!("Удалить «{title}» из приложения? Файл мода сотрётся, из игры он тоже уберётся."), crate::app::Act::Delete(ids));
+    }
     if let Some(o) = open {
         m.detail = Some(o);
     }
@@ -1116,11 +1147,17 @@ fn item_controls(m: &mut Main, ui: &mut Ui, e: &Value, with_name: bool) {
         m.apply_mods();
     }
     if delete {
-        let store = m.eng.store();
-        store.remove(m.eng.items_mut(), &id);
-        m.detail = None;
-        m.apply_mods();
+        delete_items(m, &[id]);
     }
+}
+
+pub fn delete_items(m: &mut Main, ids: &[String]) {
+    let store = m.eng.store();
+    for id in ids {
+        store.remove(m.eng.items_mut(), id);
+    }
+    m.detail = None;
+    m.apply_mods();
 }
 
 /// Свой мод на месте списка: кадры, описание, переключатели.
@@ -1137,7 +1174,7 @@ pub fn detail_view(m: &mut Main, ui: &mut Ui) {
     };
     if key.starts_with("own:") {
         builtin = true;
-        title = match &key[4..] { "vin" => "Виндикта", "theme" => "Розовая тема HUD", "haze" => "Хейза", "venator" => "Венатор", "violet" => "Виолет", _ => "Голосовые напоминания" }.into();
+        title = match &key[4..] { "vin" => "Виндикта", "theme" => "Custom HUD colors", "haze" => "Хейза", "venator" => "Венатор", "violet" => "Виолет", _ => "Голосовые напоминания" }.into();
     } else if let Some(f) = items.first() {
         title = if key.starts_with("grp:") { group_title(&items) } else { mods::s(f, "name").to_string() };
     } else {
@@ -1216,19 +1253,37 @@ fn import_pick(m: &mut Main) {
 fn warn_problems(m: &mut Main, ids: &[String]) {
     let store = m.eng.store();
     let af = m.eng.autofix();
-    let mut lines = vec![];
+    let (mut lines, mut twins, mut seen) = (vec![], vec![], std::collections::BTreeSet::new());
     for id in ids {
         let Some(e) = m.eng.items().iter().find(|x| mods::s(x, "id") == id).cloned() else { continue };
+        if let Some(x) = store.twin(m.eng.items(), &e) {
+            let mut pair = [id.clone(), mods::s(x, "id").to_string()];
+            pair.sort();
+            if seen.insert(pair) {
+                twins.push(format!("• «{}» — это то же самое, что «{}»", mods::s(&e, "name"), mods::s(x, "name")));
+            }
+            continue;
+        }
         let c = store.conflicts(m.eng.items(), &e, &m.eng.addons);
         if let Some((who, n, _)) = c.first() {
             lines.push(format!("• {}: общие файлы с «{who}» ({n} шт.)", mods::s(&e, "name")));
         }
     }
+    let mut text = String::new();
+    if !twins.is_empty() {
+        text = format!("Такой мод у вас уже есть, качать второй смысла нет:\n{}\n\nОни меняют одни и те же файлы, работать будет только один. Лишний удалите в «Моих модах».", twins.join("\n"));
+    }
     if lines.is_empty() {
+        if !text.is_empty() {
+            msg_info(&text);
+        }
         return;
     }
+    if !text.is_empty() {
+        text += "\n\n";
+    }
     let fix = if af { "Автоисправление включено: при «Применить» общие файлы уберутся из мода с большим номером, остальное у обоих заработает." } else { "Включите «Автоисправление конфликтов» ниже, и приложение само разведёт общие файлы." };
-    msg_info(&format!("Мод установлен, но у него есть проблема: он делит файлы с другими модами.\n{}\n\n{fix}", lines.join("\n")));
+    msg_info(&format!("{text}Мод установлен, но у него есть проблема: он делит файлы с другими модами.\n{}\n\n{fix}", lines.join("\n")));
 }
 
 fn import_adopt(m: &mut Main) {

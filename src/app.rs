@@ -11,7 +11,7 @@ use std::sync::Arc;
 
 const RESET_HINT: &str = "Всё, что поставило приложение, уберётся из игры, gameinfo.gi вернётся к состоянию до приложения.\nВсе пункты и все моды выключатся. Чужие файлы в addons не трогаются.\nИгра должна быть закрыта.";
 const SW_HINT:&str = "Включено: после «Применить» этот пункт запишется в игру.\nВыключено: пункт не ставится, в игре остаётся как без VASU+.";
-pub const TABS:&[(&str, &str)] = &[("Оптимизация", "▦"), ("Мои моды", "★"), ("Моды", "⌕"), ("Графика", "◐"), ("Урон", "✦")];
+pub const TABS:&[(&str, &str)] = &[("Оптимизация", "▦"), ("EMVASU mods", "♥"), ("Мои моды", "★"), ("Моды", "⌕"), ("Графика", "◐"), ("Урон", "✦")];
 
 pub enum Msg {
     Log(String),
@@ -526,6 +526,12 @@ impl Main {
                 msg_info("Не удалось найти папку Deadlock автоматически. Укажите её: обычно это ...\\steamapps\\common\\Deadlock.");
                 pick_game(self);
             }
+            // папки игры ещё нет: отмеченное в установщике подождёт следующего запуска
+            if self.eng.game.is_some() {
+                if let Some(names) = engine::take_extras() {
+                    db::install_extras(self, names);
+                }
+            }
         }
         self.dialog(&root.ctx().clone());
         zoom_view(&root.ctx().clone());
@@ -541,7 +547,7 @@ impl Main {
                 db::page_view(self, ui);
                 return;
             }
-            if self.tab == 1 && self.detail.is_some() {
+            if (self.tab == 1 || self.tab == 2) && self.detail.is_some() {
                 db::detail_view(self, ui);
                 return;
             }
@@ -549,9 +555,10 @@ impl Main {
                 ui.set_width(ui.available_width() - 10.0);
                 match self.tab {
                     0 => crate::tabs::tab_packs(self, ui),
-                    1 => crate::tabs::tab_mine(self, ui),
-                    2 => db::tab_db(self, ui),
-                    3 => crate::tabs::tab_gfx(self, ui),
+                    1 => crate::tabs::tab_emvasu(self, ui),
+                    2 => crate::tabs::tab_mine(self, ui),
+                    3 => db::tab_db(self, ui),
+                    4 => crate::tabs::tab_gfx(self, ui),
                     _ => crate::tabs::tab_damage(self, ui),
                 }
                 ui.add_space(20.0);
@@ -679,6 +686,7 @@ impl Main {
             ui.painter().text(r.left_center() + Vec2::new(18.0, 0.0), egui::Align2::LEFT_CENTER, format!("{ic}   {}", tr(name)), font(16.0), if on { ACCT } else { MUT });
             if resp.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
                 self.tab = i;
+                self.detail = None; // открытый мод принадлежит прежней вкладке
             }
             ui.add_space(2.0);
         }
@@ -752,9 +760,10 @@ fn resize_edges(ctx: &egui::Context) {
 }
 
 /// Действие, которое ждёт «Да» в окне подтверждения.
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 pub enum Act {
     Reset,
+    Delete(Vec<String>),
 }
 /// Окно внутри приложения: (заголовок, текст, действие; None — просто «Понятно»).
 static DLG: std::sync::Mutex<Option<(String, String, Option<Act>)>> = std::sync::Mutex::new(None);
@@ -807,6 +816,7 @@ impl Main {
         }
         match run {
             Some(Act::Reset) => self.reset_all(),
+            Some(Act::Delete(ids)) => crate::db::delete_items(self, &ids),
             None => {}
         }
     }

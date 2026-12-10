@@ -115,6 +115,24 @@ pub fn add_part(id: &str) -> R<()> {
     set_skipped(&skipped().into_iter().filter(|x| x != id).collect::<Vec<_>>())
 }
 
+/// Моды автора, которые отмечаются при первой установке (все вшиты в exe, имена из SEEDS).
+pub const EXTRAS: &[&str] = &["Better Builds", "Deadlock PLUS", "EMVASU outlines", "VASU+ Hit Flash", "Show Rank"];
+
+fn extras_file() -> String {
+    format!("{}/extras.txt", with(|p| p.home.clone()))
+}
+
+pub fn set_extras(names: &[String]) -> R<()> {
+    fs::write(extras_file(), names.join("\n")).map_err(|e| e.to_string())
+}
+
+/// Отмеченное в установщике. Читается один раз; None, если установщик ничего не спрашивал (обновление).
+pub fn take_extras() -> Option<Vec<String>> {
+    let t = fs::read_to_string(extras_file()).ok()?;
+    let _ = fs::remove_file(extras_file());
+    Some(t.lines().map(String::from).collect())
+}
+
 /// Распаковывает вшитый в exe zip (в хвосте файла) в LIB.
 pub fn ensure_lib(progress: &dyn Fn(u64, u64)) -> R<bool> {
     if !with(|p| p.embedded) || lib_current() {
@@ -185,20 +203,39 @@ pub const HERO_MODS: &[(&str, i64, &str, &str)] = &[
     ("mod.venator", 18, "venator.vpk", "скин Венатора"), ("mod.violet", 19, "violet.vpk", "мод Виолет"),
 ];
 
-const GLOW_CV: &[(&str, &str)] = &[
-    ("citadel_player_outline_fade_range_max", "2000"), ("r_citadel_selection_outline2_offset", "0.5"), ("r_citadel_selection_outline2_width", "16"),
-    ("r_citadel_selection_outline2_alpha", "255"), ("citadel_damage_offscreen_indicator_disabled", "false"), ("citadel_trooper_glow_disabled", "1"),
+/// настройки gameinfo для обводки; дальность (fade_range) игра из gameinfo не берёт, поэтому её здесь нет
+const OUTLINE_CV: &[(&str, &str)] = &[
+    ("r_citadel_selection_outline2_offset", "0.5"),
+    ("r_citadel_selection_outline2_width", "16"), ("r_citadel_selection_outline2_alpha", "255"),
+];
+const FLASH_CV: &[(&str, &str)] = &[
+    ("citadel_damage_offscreen_indicator_disabled", "false"), ("citadel_trooper_glow_disabled", "1"),
     ("citadel_boss_glow_disabled", "1"), ("citadel_player_glow_disabled", "0"),
 ];
-/// встроенные моды: ключ, файл в lib, название, описание, префикс кадров, группа, нужен ли GLOW_CV
-const SEEDS: &[(&str, &str, &str, &str, &str, &str, bool)] = &[
+/// встроенные моды: ключ, файл в lib, название, описание, префикс кадров, группа, настройки gameinfo
+const SEEDS: &[(&str, &str, &str, &str, &str, &str, &[(&str, &str)])] = &[
     ("orange_track", "orange_track.vpk", "Orange Track", "Ранг и статистика каждого игрока на экране Tab, профиль по клику. Автор 0rangess_. По умолчанию мод отправляет результаты \
-ваших матчей (ID аккаунтов и ники) в свою базу: отключается в его настройках (Tab, правый клик по портрету, Settings, Share my matches).", "ot", "", false),
+ваших матчей (ID аккаунтов и ники) в свою базу: отключается в его настройках (Tab, правый клик по портрету, Settings, Share my matches).", "ot", "", &[]),
     ("hp_colors", "hp_colors.vpk", "Health Color (поддержка дальтонизма)", "Цвета полосок здоровья и цветовые режимы для дальтоников; настройки и пресеты в меню Esc, сохраняются на ПК. \
-HP Colors v3.7.2, автор оригинала на GameBanana. Пересекается с HUD++ (меню Esc и верхняя панель): включайте автофикс.", "hp", "", false),
-    ("vasu_glow", "glow_yellow.vpk", "VASU+ Glow", "Яркая розово-фиолетовая обводка врагов; модель врага вспыхивает при попадании и в голову, и в тело. Основан на Better Glow.", "glow", "", true),
+HP Colors v3.7.2, автор оригинала на GameBanana. Пересекается с HUD++ (меню Esc и верхняя панель): включайте автофикс.", "hp", "", &[]),
+    // раньше VASU+ Glow: тогда новый пользователь получает обводку включённой, а выключивший её у себя — выключенной
+    ("emvasu_outlines", "emvasu_outlines.vpk", "EMVASU outlines", "Толстая жёлтая обводка врагов. Дальше примерно 35 м игра её не рисует. Союзники и полоски здоровья как в игре. Автор EMVASU.", "emv", "", OUTLINE_CV),
+    ("vasu_glow", "glow_yellow.vpk", "VASU+ Hit Flash", "При попадании враг целиком белеет: тело и голова. Обводку не добавляет, она в EMVASU outlines. Основан на Better Glow.", "hit", "", FLASH_CV),
+    // чужие моды без изменений (CC BY-NC-ND 4.0); порядок важен: у кого номер pak меньше, тот и побеждает в общих файлах
+    ("better_builds", "better_builds.vpk", "Better Builds", "Удобный просмотр сборок в магазине. Автор paul lock, лицензия CC BY-NC-ND 4.0, без изменений.", "bb", "", &[]),
+    ("deadlock_plus_patch", "deadlock_plus_patch.vpk", "Deadlock PLUS патч MHC", "Патч к Deadlock PLUS. Автор landyyssy, лицензия CC BY-NC-ND 4.0, без изменений.", "dp", "", &[]),
+    ("deadlock_plus", "deadlock_plus.vpk", "Deadlock PLUS", "Расширенный профиль и интерфейс. Автор landyyssy, лицензия CC BY-NC-ND 4.0, без изменений.", "dp", "", &[]),
+    ("show_rank", "show_rank.vpk", "Show Rank", "Ранги игроков и предупреждение о пропаже с линии. Автор Hanturaya, лицензия CC BY-NC-ND 4.0, без изменений.", "sr", "", &[]),
     ("mixer", "mixer_sfx.vpk", "Update Mixer SFX Deadlock", "Обновлённый микшер звука: громкость и баланс эффектов, шагов, урона и реплик. Автор Mafrazx. \
-Русский перевод меню микшера пока не сделан.", "mx", "", false),
+Русский перевод меню микшера пока не сделан.", "mx", "", &[]),
+];
+
+/// вшитые моды с GameBanana: ключ из SEEDS, страница, имя файла, общее название на плитке
+pub const BUNDLED: &[(&str, &str, &str, &str)] = &[
+    ("better_builds", "Mod/725437", "build_gem.zip", "Better Builds"),
+    ("deadlock_plus_patch", "Mod/746953", "deadlock_plus_mhc_patch.zip", "Deadlock PLUS"),
+    ("deadlock_plus", "Mod/746953", "deadlock_plus_103a.zip", "Deadlock PLUS"),
+    ("show_rank", "Mod/681028", "showrank_barebones_v102.7z", "Show Rank"),
 ];
 
 /// настройки графики: ключ video.txt, подпись, варианты, вес для условной нагрузки
@@ -315,7 +352,8 @@ pub fn default_sel() -> Sel {
     let mut s: Sel = serde_json::from_value(json!({"hud": "hidden", "hud.mode": "min", "fov": 2.40, "fov.auto": false, "particles": "reduced", "theme": true,
         "hpbar": "rect", "vin": "burden", "vin.skin": "makiatto", "vin.fire": "izanagi", "vin.reload": true, "vin.ult": true, "vin.scope": "cross",
         "vin.zoom": 1.35, "vin.zoom.std": false, "mod.haze": false, "mod.haze.voice": false, "mod.venator": false, "mod.violet": false,
-        "voice": true, "voice.lead": 20, "gfx.scale": 100, "gfx.preset": "Минимум, но не плоско", "phys.props": true, "keep.rugs": true, "keep.tex": true, "view.dist": 7000, "dmg.size": 100, "dmg.still": false})).unwrap();
+        "voice": true, "voice.lead": 20, "gfx.scale": 100, "gfx.preset": "Минимум, но не плоско", "phys.props": true, "keep.rugs": true, "keep.tex": true, "view.dist": 7000, "dmg.size": 100, "dmg.still": false,
+        "theme.abil": PINK_HEX, "theme.stam": PINK_HEX, "theme.ammo": PINK_HEX, "theme.points": PINK_HEX})).unwrap();
     for o in ["soundcap", "brighterlighting", "ragdolls", "ticklines"] {
         s.insert(format!("opt.{o}"), true.into());
     }
@@ -729,20 +767,46 @@ impl Engine {
                 self.store().remove(self.items_mut(), id);
             }
         }
-        for (key, file, name, note, img, group, glow) in SEEDS {
+        // VASU+ Glow переименован: обводка ушла в EMVASU outlines, осталась только вспышка
+        for e in self.items_mut().iter_mut().filter(|e| mods::s(e, "name") == "VASU+ Glow") {
+            e["name"] = "VASU+ Hit Flash".into();
+            e["note"] = SEEDS.iter().find(|s| s.0 == "vasu_glow").map(|s| s.3).unwrap_or_default().into();
+            e["images"] = Value::Array(imgs("hit"));
+            e["kind"] = "Вспышка".into();
+        }
+        // страницы GameBanana, моды с которых уже стоят: вшитую копию рядом не кладём
+        let have: Vec<String> = self.items().iter().map(|e| mods::s(e, "gb").to_string()).collect();
+        for (key, file, name, note, img, group, cvars) in SEEDS {
             let src = format!("{lib}/{file}");
             if seeded.iter().any(|s| s == key) || !Path::new(&src).is_file() {
                 continue;
             }
+            let bundled = BUNDLED.iter().find(|x| x.0 == *key);
+            if bundled.is_some_and(|x| have.iter().any(|g| g == x.1)) {
+                seeded.push(key.to_string());
+                continue;
+            }
             let store = self.store();
-            if let Ok(mut e) = store.add_vpk(self.items_mut(), &src, name, &addons, &owned, false, note) {
+            let outline = *key == "emvasu_outlines";
+            let enable = outline && self.items().iter().find(|e| mods::s(e, "name") == "VASU+ Hit Flash").map_or(true, mods::enabled);
+            if let Ok(mut e) = store.add_vpk(self.items_mut(), &src, name, &addons, &owned, enable, note) {
+                if outline {
+                    e["kind"] = "Контуры".into();
+                } else if *key == "vasu_glow" {
+                    e["kind"] = "Вспышка".into();
+                }
+                if let Some((_, gb, gbfile, title)) = bundled {
+                    e["gb"] = (*gb).into();
+                    e["gbfile"] = (*gbfile).into();
+                    e["title"] = (*title).into();
+                }
                 let id = mods::s(&e, "id").to_string();
                 e["images"] = Value::Array(imgs(img));
                 if !group.is_empty() {
                     e["group"] = (*group).into();
                 }
-                if *glow {
-                    e["cvars"] = Value::Object(GLOW_CV.iter().map(|(k, v)| (k.to_string(), Value::from(*v))).collect());
+                if !cvars.is_empty() {
+                    e["cvars"] = Value::Object(cvars.iter().map(|(k, v)| (k.to_string(), Value::from(*v))).collect());
                 }
                 if let Some(x) = self.items_mut().iter_mut().find(|x| mods::s(x, "id") == id) {
                     *x = e;
@@ -750,16 +814,23 @@ impl Engine {
                 seeded.push(key.to_string());
             }
         }
-        // встроенный Glow обновляется вместе с приложением; stamp заставляет «Применить» переписать пак
-        let src = format!("{lib}/glow_yellow.vpk");
-        if let Ok(data) = fs::read(&src) {
-            let stamp = Value::from(crc32fast::hash(&data));
-            let dir = self.store().dir.clone();
-            for e in self.items_mut().iter_mut().filter(|e| mods::s(e, "name") == "VASU+ Glow") {
-                if e["stamp"] != stamp && fs::write(format!("{dir}/{}", mods::s(e, "file")), &data).is_ok() {
-                    e["stamp"] = stamp.clone();
-                    e["note"] = SEEDS.iter().find(|s| s.0 == "vasu_glow").map(|s| s.3).unwrap_or_default().into();
-                    e["cvars"] = Value::Object(GLOW_CV.iter().map(|(k, v)| (k.to_string(), Value::from(*v))).collect());
+        // встроенные паки с настройками обновляются вместе с приложением; stamp заставляет «Применить» переписать пак
+        for (_, file, name, note, _, _, cvars) in SEEDS.iter().filter(|s| !s.6.is_empty()) {
+            let src = format!("{lib}/{file}");
+            if let Ok(data) = fs::read(&src) {
+                let stamp = Value::from(crc32fast::hash(&data));
+                let dir = self.store().dir.clone();
+                for e in self.items_mut().iter_mut().filter(|e| mods::s(e, "name") == *name) {
+                    if e["stamp"] != stamp && fs::write(format!("{dir}/{}", mods::s(e, "file")), &data).is_ok() {
+                        e["stamp"] = stamp.clone();
+                        // список файлов мода тоже меняется: без него «Применить» не положит новые файлы
+                        if let Ok(names) = vpk::names(&src) {
+                            let _ = fs::write(format!("{dir}/{}.idx", mods::s(e, "file")), serde_json::to_string(&names).unwrap());
+                            e["counts"] = json!(mods::analyze(&names).0);
+                        }
+                        e["note"] = (*note).into();
+                        e["cvars"] = Value::Object(cvars.iter().map(|(k, v)| (k.to_string(), Value::from(*v))).collect());
+                    }
                 }
             }
         }
@@ -890,7 +961,14 @@ impl Engine {
             let mode = match st(sel, "hud") { "cumulative" => 1, "hidden" => 2, _ => 0 };
             let (size, still) = ((f(sel, "dmg.size") as i64).clamp(30, 300), b(sel, "dmg.still"));
             let ru = !crate::i18n::en();
-            let key = format!("hud9|{ru}|{mode}|{size}|{still}|{}|{crc}|{theme}|{voice}|{:?}|{lead}|{:?}|{}", hudfile.unwrap_or("None"), if voice { trig.clone() } else { vec![] }, want,
+            let game_ui = format!("{}/pak01_dir.vpk", self.citadel);
+            // тема берёт стили из самой игры: после обновления игры ключ меняется и пак пересобирается
+            let game_stamp = fs::metadata(&game_ui).and_then(|m| m.modified()).ok();
+            let cols: [[u8; 3]; 4] = THEME_COLORS.map(|(k, ..)| rgb(st(sel, k)));
+            let vin = st(sel, "vin") != "off" && !(b(sel, "vin.zoom.std") && st(sel, "vin.scope") == "std");
+            let fov = if b(sel, "fov.auto") { 1.75 } else { f(sel, "fov").max(1.75) };
+            let zoom = if b(sel, "vin.zoom.std") { 3.5 } else { f(sel, "vin.zoom") };
+            let key = format!("hud12|{vin}|{fov}|{zoom}|{cols:?}|{game_stamp:?}|{ru}|{mode}|{size}|{still}|{}|{crc}|{theme}|{voice}|{:?}|{lead}|{:?}|{}", hudfile.unwrap_or("None"), if voice { trig.clone() } else { vec![] }, want,
                               self.libsig(&["theme_pink.vpk", "voice_hud.vpk"]));
             let lib = lib.clone();
             let trig = trig.clone();
@@ -903,6 +981,8 @@ impl Engine {
                 }
                 if theme {
                     files.extend(vpk::read(&format!("{lib}/theme_pink.vpk"))?);
+                    pink_points(&mut files, &game_ui);
+                    paint(&mut files, &cols)?;
                 }
                 if voice {
                     let mut v = vpk::read(&format!("{lib}/voice_hud.vpk"))?;
@@ -920,9 +1000,13 @@ impl Engine {
                     damage_tab(&mut files, mode, size, still)?;
                     menu_ru(&mut files, ru)?;
                     ammo_size(&mut files, theme)?;
+                    if theme {
+                        colors_tab(&mut files, &cols)?;
+                    }
+                    camera_tab(&mut files, fov, zoom, vin)?;
                 }
                 vpk::write(dst, &files)
-            }), if hudfile.is_some() { "HUD++ и тема".into() } else { "розовая тема".into() }));
+            }), if hudfile.is_some() { "HUD++ и тема".into() } else { "Custom HUD colors".into() }));
         }
         for o in arr(&self.pack, "option") {
             let id = vs(o, "id").to_string();
@@ -995,7 +1079,7 @@ impl Engine {
                 if !(skin == "std" && zoom.is_none() && scope == "std" && fire == "std" && !b(sel, "vin.reload") && !b(sel, "vin.ult")) {
                     let nr: Vec<&str> = names.iter().map(String::as_str).collect();
                     let zs = zoom.map(|z| format!("{z}")).unwrap_or("None".into());
-                    let key = format!("lib|{}|{skin}|{zs}", self.libsig(&nr));
+                    let key = format!("lib|{}|{skin}|{zs}|live", self.libsig(&nr));
                     let label = format!("Виндикта: Burden{}", if skin == "std" { " (стандартный скин)" } else { " + Makiatto" });
                     let lib = lib.clone();
                     items.insert(SLOT_VIN, (key, Box::new(move |dst: &str| {
@@ -1027,7 +1111,22 @@ impl Engine {
             }
             let e = e.clone();
             let (sl, key, name) = (mods::slot(&e), self.store().key(its, &e, af), mods::s(&e, "name").to_string());
-            items.insert(sl, (key, Box::new(move |dst: &str| self.store().build(self.items(), &e, dst, af)), name));
+            let ru = !crate::i18n::en();
+            let key = if ru { format!("{key}|ru5") } else { key };
+            let own = hudfile.is_some();
+            let key = format!("{key}|sp2-{own}"); // чтобы «Применить» переписал уже стоящие паки
+            items.insert(sl, (key, Box::new(move |dst: &str| {
+                self.store().build(self.items(), &e, dst, af)?;
+                let mut files = vpk::read(dst)?;
+                let patched = settings_plus_patch(&mut files, own)?;
+                if ru {
+                    crate::ru::translate(&mut files)?;
+                }
+                if ru || patched {
+                    vpk::write(dst, &files)?;
+                }
+                Ok(())
+            }), name));
         }
         for (key, slot, name, title) in HERO_MODS {
             if b(sel, key) {
@@ -1234,6 +1333,95 @@ pub fn fmt_g(x: f64) -> String {
     s.trim_end_matches('0').trim_end_matches('.').to_string()
 }
 
+/// Settings Plus мешает нашим настройкам камеры. own: FOV и зум есть во вкладке VASU+ в игре, и у него они убираются.
+/// Иначе остаются, но его выключенный зум не должен занимать прицел, а FOV до 90 обнулять r_aspectratio.
+fn settings_plus_patch(files: &mut vpk::Files, own: bool) -> R<bool> {
+    let edits: &[(&str, &str, &str)] = if own { &[
+        ("sp_hud", "if(ctx._vindictaScopeFovBooted)return;ctx._vindictaScopeFovBooted=true;", "return;"),
+        ("sp_video", "row=ctx.FindChildTraverse(\"CameraFOV\");", "row=ctx.FindChildTraverse(\"CameraFOV\");[row&&row.GetParent(),ctx.FindChildTraverse(\"SPVindictaScopeRow\")].forEach(function(p){if(p)p.visible=false});return;"),
+    ] } else { &[
+        ("sp_hud", "hud._vindictaScopeFovOwner", "hud._spScopeFovOwner"),
+        ("sp_video", "if(ratio!==lastRatio)setValue(", "if(ratio!==lastRatio&&(ratio||lastRatio))setValue("),
+    ] };
+    let mut patched = false;
+    for (name, from, to) in edits {
+        let k = format!("panorama/scripts/{name}.vts_c");
+        if let Some(d) = files.get(&k) {
+            let d = vres::edit_data(d, |s| Ok(s.replace(from, to)))?;
+            patched = true;
+            files.insert(k, d);
+        }
+    }
+    Ok(patched)
+}
+
+/// Камера в меню игры: FOV (r_aspectratio) и зум ульты Виндикты. 1.75 и меньше: FOV игры; 3.5: без зума.
+const CAMERA_JS: &str = r##"function camera(h, s) {
+    if (!ok(h)) return;
+    var t = top(h);
+    t.SetAttributeString("VasuZoom", String(s.camZoom < 3.5 ? s.camZoom : 10));
+    t.SetAttributeString("VasuFov", String(s.camFov > 1.75 ? s.camFov : 0));
+    var p = h.FindChildTraverse("VasuCamFov"), wait = 0;
+    if (!ok(p)) {
+      var box = $.CreatePanel("Panel", h, "VasuCam");
+      box.hittest = false;
+      box.style.visibility = "collapse";
+      p = $.CreatePanel("CitadelSettingsSlider", box, "VasuCamFov", { convar: "r_aspectratio", min: "0", max: "10", snap: "0.01", percentage: "false", displayprecision: "2", textentry: "true", updateonvaluechange: "true" });
+      wait = 0.3;
+    }
+    $.Schedule(wait, function () {
+      var sl = ok(p) && p.FindChildTraverse("Slider");
+      if (!sl) return;
+      var v = Number(t.GetAttributeString("VasuFov", "0")) / 10;
+      sl.value = v;
+      $.DispatchEvent("SliderValueChanged", sl, v);
+    });
+  }
+
+"##;
+
+fn camera_tab(files: &mut vpk::Files, fov: f64, zoom: f64, vin: bool) -> R<()> {
+    let mut script = |name: &str, f: &dyn Fn(String) -> R<String>| -> R<()> {
+        let k = format!("panorama/scripts/{name}.vjs_c");
+        let d = vres::edit_data(files.get(&k).ok_or_else(|| format!("в HUD++ нет {name}"))?, f)?;
+        files.insert(k, d);
+        Ok(())
+    };
+    script("hudpp_settings", &|s| {
+        let s = swap(s, "var DEFAULTS = {", &format!("var DEFAULTS = {{\n    camFov: {fov:.2}, camZoom: {zoom:.2},"))?;
+        let s = swap(s, "var STEPS = {", &format!("var STEPS = {{\n    camFov: {{ min: 1.75, max: {:.2}, step: 0.05 }},\n    camZoom: {{ min: 1, max: 3.5, step: 0.05 }},", fov.max(2.5)))?;
+        let s = swap(s, "function apply(h, s) {", &format!("{CAMERA_JS}  function apply(h, s) {{\n    camera(h, s);"))?;
+        swap(s, "function applyKey(h, s, k, old) {", "function applyKey(h, s, k, old) {\n    if (/^cam/.test(k)) { camera(h, s); return; }")
+    })?;
+    script("hudpp_menu", &|s| {
+        let s = swap(s, "[\"dmg\", \"Damage\"]", "[\"dmg\", \"Damage\"], [\"fov\", \"FOV\"]")?;
+        let s = swap(s, "t[0] === \"dmg\" || ", "t[0] === \"dmg\" || t[0] === \"fov\" || ")?;
+        let s = swap(s, "var RESET = {", "var RESET = { fov: \"Reset camera\",")?;
+        let s = swap(s, "var t = /", "var t = /^cam/.test(k) ? \"fov\" : /")?;
+        let s = swap(s, "dmg: damageTab", "dmg: damageTab, fov: fovTab")?;
+        let zoom_ui = if vin { r#"
+    cameraRow(section(parent, "Vindicta ult zoom"), "camZoom", "Zoom", function (v) { return v >= 3.5 ? TR("Standard") : v.toFixed(2); },
+      [[3.5, "Standard"], [1.55, "1.55"], [1.35, "1.35"], [1.15, "1.15"]]);"# } else { "" };
+        swap(s, "function hudTab(parent) {", &format!(r#"function cameraRow(sec, key, title, fmt, presets) {{
+    slideRow(sec, {{ key: key, title: title, fmt: fmt }});
+    var bar = ui[key];
+    choiceRow(sec, {{ key: key, title: "Presets", options: presets.map(function (p) {{ var v = {{}}; v[key] = p[0]; return [v, p[1]]; }}) }});
+    var pick = ui[key];
+    ui[key] = {{ sync: function () {{ bar.sync(); pick.sync(); }} }};
+  }}
+  function fovTab(parent) {{
+    cameraRow(section(parent, "Field of view"), "camFov", "FOV", function (v) {{ return v <= 1.75 ? TR("Default") : v.toFixed(2); }},
+      [[1.75, "Default"], [2, "2.0"], [2.25, "2.25"], [2.5, "2.5"]]);{zoom_ui}
+  }}
+
+  function hudTab(parent) {{"#))
+    })?;
+    let k = "panorama/styles/hudpp_menu.vcss_c";
+    let d = style_patch(files.get(k).ok_or("в HUD++ нет стиля hudpp_menu")?, "\n.HudppTab_fov .HudppBodyFov { visibility: visible; }\n")?;
+    files.insert(k.into(), d);
+    Ok(())
+}
+
 /// Кратность прицела: SCOPE_ASPECT в скрипте. None: стандарт игры (порог выше любого значения).
 fn zoom_patch(data: &[u8], zoom: Option<f64>) -> R<Vec<u8>> {
     vres::edit_data(data, |src| {
@@ -1243,7 +1431,13 @@ fn zoom_patch(data: &[u8], zoom: Option<f64>) -> R<Vec<u8>> {
         if !a.is_match(&src) || !l.is_match(&src) {
             return Err("в скрипте прицела не нашлись SCOPE_ASPECT и PRESET_LABEL".into());
         }
-        let src = a.replacen(&src, 1, format!("const SCOPE_ASPECT = {v:.4};").as_str()).into_owned();
+        let src = a.replacen(&src, 1, format!("let SCOPE_ASPECT = {v:.4}; let VASU_BASE = null;").as_str()).into_owned();
+        // значения из вкладки FOV меню VASU+ (атрибуты корня HUD) главнее вшитых
+        let src = [
+            ("const hud = resolveHud();", "const hud = resolveHud();\n            if (isValid(hud)) { let t = hud; while (t.GetParent()) t = t.GetParent(); const z = Number(t.GetAttributeString(\"VasuZoom\", \"\")); if (z > 0) SCOPE_ASPECT = z; const f = t.GetAttributeString(\"VasuFov\", \"\"); VASU_BASE = f === \"\" ? null : Number(f); }"),
+            ("getEffectiveAspect(hud, baseToSave)", "getEffectiveAspect(hud, VASU_BASE === null ? baseToSave : VASU_BASE)"),
+            ("commitOne(ownCtrl, st.savedBase)", "commitOne(ownCtrl, VASU_BASE === null ? st.savedBase : VASU_BASE)"),
+        ].iter().try_fold(src, |s, (from, to)| swap(s, from, to))?;
         Ok(l.replacen(&src, 1, format!("const PRESET_LABEL = \"{v:.2}\";").as_str()).into_owned())
     })
 }
@@ -1424,7 +1618,9 @@ const MENU_RU: &str = r##"var RU = {
     "Crosshair": "Прицел", "Hit markers": "Попадания", "Minimap": "Миникарта", "Damage": "Урон",
     "Reset HUD": "Сбросить HUD", "Reset minimap": "Сбросить миникарту", "Reset crosshair": "Сбросить прицел", "Reset hit markers": "Сбросить отметки", "Reset damage": "Сбросить урон",
     "Undo": "Отменить", "Reset": "Сброс", "Back to the game": "Вернуться в игру", "Close the color bar": "Закрыть палитру", "Any color: opens the color bar": "Любой цвет: открыть палитру", "By": "Авторы",
+    "Colors": "Цвета", "Reset colors": "Сбросить цвета", "Abilities": "Способности", "Stamina": "Стамина", "Upgrades": "Прокачка",
     "Ammo": "Патроны", "Current": "Текущие", "Magazine": "Магазин",
+    "Field of view": "Угол обзора", "Presets": "Пресеты", "Default": "Стандарт", "Standard": "Стандарт", "Vindicta ult zoom": "Зум ульты Виндикты", "Zoom": "Зум", "Reset camera": "Сбросить камеру",
     "Numbers": "Цифры", "Hits": "Попадания", "Total": "Суммой", "Hidden": "Скрыты", "No Animation": "Без анимации", "Numbers appear at once, without the pop.": "Цифры появляются сразу, без эффекта.",
     "Not saved": "Не сохранено", "Saved": "Сохранено", "Saving...": "Сохраняю...", "Not saved yet": "Пока не сохранено", "Not loaded": "Не загружено", "Kept until the game closes": "До выхода из игры",
     "Not saved, kept until the game closes": "Не сохранено, действует до выхода из игры",
@@ -1465,6 +1661,183 @@ fn style_patch(data: &[u8], css: &str) -> R<Vec<u8>> {
     Ok(vres::container(data, &bl))
 }
 
+/// Розовая тема для очков прокачки: плашки цены, полоска над способностями, счётчик очков. В игре они зелёные.
+const PINK: [(&str, &str); 3] = [
+    ("citadel_hud_ability_upgrade_pips", "
+@keyframes 'IconClickable' { 0% { wash-color: #ff9ec080; } 50% { wash-color: #ff9ec0; } 100% { wash-color: #ff9ec080; } }
+@keyframes 'IconHover' { 0% { wash-color: #ff9ec0; } 100% { wash-color: #ff9ec0; } }
+.hasAbilityUpgrade.abilityUpgradeContainer, .isReadOnly .hasAbilityUpgrade.abilityUpgradeContainer, .isReadOnly .hasAbilityUpgrade.abilityUpgradeContainer:hover, .isReadOnly .abilityUpgradeContainer { background-color: #7a3f55; }
+"),
+    ("hud_abilities", "
+#hud_signature:hover .hud_abilities, .gScoreboardOpen:not(.gShopOpen) #hud_signature .hud_abilities, .gDetailView #hud_signature .hud_abilities { border-top: 6px solid #ff9ec0; }
+"),
+    ("hud", "
+.APCurrencyIcon { wash-color: #ff9ec0; }
+.APCurrencyAmount { color: #ff9ec0; }
+#hudAPInfinite { wash-color: #ff9ec0cc; }
+.unlockMessage, .upgradeMessage { background-color: #c2457a; }
+@keyframes 'unlockAvailable' { 0% { pre-transform-scale2d: 1.2; background-color: #ff9ec0; } 50% { pre-transform-scale2d: 1; background-color: #c2457a; } 100% { pre-transform-scale2d: 1.2; background-color: #ff9ec0; } }
+"),
+];
+
+fn pink_points(files: &mut vpk::Files, game_pak: &str) {
+    let names: Vec<String> = PINK.iter().map(|(n, _)| format!("panorama/styles/{n}.vcss_c")).collect();
+    let game = vpk::read_game(game_pak, &names.iter().map(String::as_str).collect::<Vec<_>>()).unwrap_or_default();
+    for (k, (_, css)) in names.into_iter().zip(PINK) {
+        // косметика: если игра изменила формат стиля, остаётся её цвет, а не ошибка «Применить»
+        if let Some(d) = files.get(&k).or_else(|| game.get(&k)).and_then(|d| no_images(d).and_then(|d| style_patch(&d, css).ok())) {
+            files.insert(k, d);
+        }
+    }
+}
+
+/// У стилей из самой игры перед текстом список картинок (путь\0, 8 байт); style_patch ждёт пустой.
+fn no_images(data: &[u8]) -> Option<Vec<u8>> {
+    let mut bl = vres::blocks(data);
+    let d = &mut bl.iter_mut().find(|(k, _)| k == "DATA")?.1;
+    let mut p = 6;
+    for _ in 0..u16::from_le_bytes([*d.get(4)?, *d.get(5)?]) {
+        p += d.get(p..)?.iter().position(|&c| c == 0)? + 9;
+    }
+    d.get(p..)?;
+    d.drain(6..p);
+    d[4..6].fill(0);
+    Some(vres::container(data, &bl))
+}
+
+const PINK_HEX: &str = "#ff9ec0";
+/// Оттенки розовой темы, как они записаны в стилях: основной, средний, тусклый, фон, самый тёмный.
+const SHADES: [&str; 5] = ["ff9ec0", "c2457a", "7a3f55", "35101f", "1a070f"];
+
+fn rgb(s: &str) -> [u8; 3] {
+    let s = s.trim_start_matches('#');
+    let n = u32::from_str_radix(if s.len() == 6 { s } else { &PINK_HEX[1..] }, 16).unwrap_or(0xff9ec0);
+    [(n >> 16) as u8, (n >> 8) as u8, n as u8]
+}
+
+/// Заменяет розовые оттенки на оттенки выбранного цвета; сам розовый остаётся как был.
+fn tint(css: &str, c: [u8; 3]) -> String {
+    if c == rgb(PINK_HEX) {
+        return css.into();
+    }
+    SHADES.iter().zip([100u32, 70, 48, 22, 10]).fold(css.to_string(), |css, (old, pct)| {
+        let [r, g, b] = c.map(|v| v as u32 * pct / 100);
+        css.replace(&format!("#{old}"), &format!("#{r:02x}{g:02x}{b:02x}"))
+    })
+}
+
+/// Цвета темы: настройка в VASU+, класс и ключ в меню игры, название строки, стили.
+const THEME_COLORS: [(&str, &str, &str, &str, &[&str]); 4] = [
+    ("theme.abil", "HudppCA", "colAbil", "Abilities", &["hud_ability_icon", "hud_ability_icon_active", "hud_ability_icon_passive"]),
+    ("theme.stam", "HudppCS", "colStam", "Stamina", &["ability_hud_elements/element_charges"]),
+    ("theme.ammo", "HudppCM", "colAmmo", "Ammo", &["ability_hud_elements/element_gun"]),
+    ("theme.points", "HudppCP", "colPts", "Upgrades", &["citadel_hud_ability_upgrade_pips", "hud_abilities", "hud"]),
+];
+
+/// Перекрашивает файлы розовой темы в выбранные в VASU+ цвета.
+fn paint(files: &mut vpk::Files, cols: &[[u8; 3]; 4]) -> R<()> {
+    for ((.., styles), c) in THEME_COLORS.iter().zip(cols) {
+        for name in *styles {
+            let k = format!("panorama/styles/{name}.vcss_c");
+            if let Some(d) = files.get(&k) {
+                let d = &no_images(d).ok_or_else(|| format!("не разобрал стиль {k}"))?;
+                let mut bl = vres::blocks(d);
+                let data = &mut bl.iter_mut().find(|(k, _)| k == "DATA").ok_or("в стиле нет блока DATA")?.1;
+                let text = tint(std::str::from_utf8(data.get(6..).ok_or("пустой стиль")?).map_err(|e| format!("{k}: {e}"))?, *c);
+                data.truncate(6);
+                data.extend_from_slice(text.as_bytes());
+                let crc = crc32fast::hash(&data[6..]);
+                data[..4].copy_from_slice(&crc.to_le_bytes());
+                let d = vres::container(d, &bl);
+                files.insert(k, d);
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Та же шкала, что у палитры в меню HUD++ (BAR): чёрный, радуга, белый.
+fn bar_color(t: f32) -> [u8; 3] {
+    const BAR: [(f32, [f32; 3]); 9] = [(0.0, [0., 0., 0.]), (0.08, [255., 0., 0.]), (0.22, [255., 255., 0.]), (0.36, [0., 255., 0.]), (0.5, [0., 255., 255.]),
+        (0.64, [0., 0., 255.]), (0.78, [255., 0., 255.]), (0.92, [255., 0., 0.]), (1.0, [255., 255., 255.])];
+    let i = (1..BAR.len() - 1).find(|&i| t <= BAR[i].0).unwrap_or(BAR.len() - 1);
+    let (a, b) = (BAR[i - 1], BAR[i]);
+    let f = ((t - a.0) / (b.0 - a.0)).clamp(0.0, 1.0);
+    [0, 1, 2].map(|c| (a.1[c] + (b.1[c] - a.1[c]) * f).round() as u8)
+}
+
+/// Правила одной группы цвета под классом на корне HUD: меню игры включает их без перезапуска.
+fn live_css(group: usize, n: u32) -> String {
+    let p = format!(".{}{n}", THEME_COLORS[group].1);
+    let rules: &[(&str, &str)] = match group {
+        0 => &[("#hud_signature .ability_bg, #hud_signature .ability_ring", "wash-color: #35101f;"),
+               ("#hud_signature .ability_image, #hud_signature .image_container .ability_image, #hud_signature .ability_key_container", "wash-color: #ff9ec0;"),
+               ("#hud_signature .ability_upgradable .ability_bg", "wash-color: #c2457a;"),
+               ("#hud_signature .cooling_down .ability_bg", "wash-color: #1a070f;"),
+               ("#hud_signature .cooling_down .ability_image, #hud_signature .ability_not_ready .ability_image", "wash-color: #7a3f55;"),
+               ("#hud_signature .active .ability_bg, #hud_signature .channeling .ability_bg", "wash-color: #ff9ec0;"),
+               ("#hud_signature .active .ability_image, #hud_signature .channeling .ability_image", "wash-color: #35101f;")],
+        1 => &[(".charge_fg", "border-color: #ff9ec0;")],
+        2 => &[(".weapon_ammo", "color: #ff9ec0;"), (".weapon_ammo_max", "color: #ff9ec099;"), ("#clip_progress_bar, #clip_bullet.bullet_present", "border-color: #ff9ec0;")],
+        _ => &[(".hasAbilityUpgrade.abilityUpgradeContainer, .isReadOnly .abilityUpgradeContainer", "background-color: #7a3f55;"),
+               ("#hud_signature:hover .hud_abilities, .gScoreboardOpen #hud_signature .hud_abilities, .gDetailView #hud_signature .hud_abilities", "border-top: 6px solid #ff9ec0;"),
+               (".APCurrencyIcon, #hudAPInfinite", "wash-color: #ff9ec0;"),
+               (".APCurrencyAmount", "color: #ff9ec0;"),
+               (".unlockMessage, .upgradeMessage", "background-color: #c2457a;")],
+    };
+    let mut css: String = rules.iter().map(|(sel, body)| {
+        let sel: Vec<String> = sel.split(',').map(|s| format!("{p} {}", s.trim())).collect();
+        format!("\n{} {{ {body} }}", sel.join(", "))
+    }).collect();
+    if group == 3 {
+        // мигание плашки задано анимацией, поэтому у каждого цвета своя
+        css += &format!("\n@keyframes 'VasuPts{n}' {{ 0% {{ wash-color: #ff9ec080; }} 50% {{ wash-color: #ff9ec0; }} 100% {{ wash-color: #ff9ec080; }} }}\n{p} .canAffordUpgrade .upgradeReadyFlash, {p} .ability_upgrade_available:hover .canAffordUpgrade .upgradeReadyFlash {{ animation-name: VasuPts{n}; }}");
+    }
+    tint(&css, bar_color(n as f32 / 50.0))
+}
+
+/// Вкладка «Цвета» в меню игры. -1 (по умолчанию) = цвет, выбранный в VASU+.
+fn colors_tab(files: &mut vpk::Files, cols: &[[u8; 3]; 4]) -> R<()> {
+    let mut script = |name: &str, f: &dyn Fn(String) -> R<String>| -> R<()> {
+        let k = format!("panorama/scripts/{name}.vjs_c");
+        let d = vres::edit_data(files.get(&k).ok_or_else(|| format!("в HUD++ нет {name}"))?, f)?;
+        files.insert(k, d);
+        Ok(())
+    };
+    script("hudpp_settings", &|s| {
+        let defs: String = THEME_COLORS.iter().map(|c| format!(" {}: -1,", c.2)).collect();
+        let steps: String = THEME_COLORS.iter().map(|c| format!("\n    {}: {{ min: -1, max: 50, step: 1, cls: \"{}\" }},", c.2, c.1)).collect();
+        let s = swap(s, "var DEFAULTS = {", &format!("var DEFAULTS = {{\n   {defs}"))?;
+        swap(s, "var STEPS = {", &format!("var STEPS = {{{steps}"))
+    })?;
+    script("hudpp_menu", &|s| {
+        let app: Vec<String> = THEME_COLORS.iter().zip(cols).map(|(t, [r, g, b])| format!("{}: \"#{r:02X}{g:02X}{b:02X}\"", t.2)).collect();
+        let rows: String = THEME_COLORS.iter().map(|c| format!("\n    colorRow(sec, \"{}\", \"{}\");", c.2, c.3)).collect();
+        let s = swap(s, "[\"dmg\", \"Damage\"]]", "[\"dmg\", \"Damage\"], [\"col\", \"Colors\"]]")?;
+        let s = swap(s, "t[0] === \"dmg\" || ", "t[0] === \"dmg\" || t[0] === \"col\" || ")?;
+        let s = swap(s, "var RESET = {", "var RESET = { col: \"Reset colors\",")?;
+        let s = swap(s, "var t = /^(dmg|ammo)/", "var t = /^col[A-Z]/.test(k) ? \"col\" : /^(dmg|ammo)/")?;
+        let s = swap(s, "dmg: damageTab };", "dmg: damageTab, col: colorsTab };")?;
+        let s = swap(s, "if (tab === \"xh\") hues.forEach(hueTrack);", "if (tab === \"xh\" || tab === \"col\") hues.forEach(hueTrack);")?;
+        let s = swap(s, "swatch.style.backgroundColor = barColor(v / 50);", "swatch.style.backgroundColor = v < 0 ? APPCOL[key] : barColor(v / 50);")?;
+        swap(s, "function hudTab(parent) {", &format!("var APPCOL = {{ {} }};\n  function colorsTab(parent) {{\n    var sec = section(parent, \"Colors\");{rows}\n  }}\n\n  function hudTab(parent) {{", app.join(", ")))
+    })?;
+    let all: Vec<String> = (0..4).map(|g| (0..=50).map(|n| live_css(g, n)).collect()).collect();
+    for (g, (.., styles)) in THEME_COLORS.iter().enumerate() {
+        for name in *styles {
+            let k = format!("panorama/styles/{name}.vcss_c");
+            if let Some(d) = files.get(&k) {
+                let d = style_patch(d, &all[g])?;
+                files.insert(k, d);
+            }
+        }
+    }
+    let k = "panorama/styles/hudpp_menu.vcss_c";
+    let d = style_patch(files.get(k).ok_or("в HUD++ нет стиля hudpp_menu")?, "\n.HudppTab_col .HudppBodyCol { visibility: visible; }\n.HudppRu .HudppTab { padding: 9px 6px 7px 6px; }\n.HudppRu .HudppTabLabel { font-size: 13px; }\n")?;
+    files.insert(k.into(), d);
+    Ok(())
+}
+
 fn hud_patch(data: &[u8], want: &[(String, bool)]) -> R<Vec<u8>> {
     vres::edit_data(data, |src| {
         let m = Regex::new(r"(?s)var DEFAULTS = \{(.*?)\};").unwrap().captures(&src).ok_or("в скрипте HUD++ не нашёлся список DEFAULTS")?.get(1).unwrap();
@@ -1502,6 +1875,33 @@ mod t {
         assert_eq!(d[..4], crc32fast::hash(&d[6..]).to_le_bytes());
         assert!(d.ends_with(b"margin-bottom: 420px; }\n"));
     }
+    /// скрипт прицела из lib: VASU_TEST_LIB=lib VASU_TEST_OUT=out.js cargo test -- --ignored zoom_live
+    #[test]
+    #[ignore]
+    fn zoom_live() {
+        let files = vpk::read(&format!("{}/vin_core.vpk", std::env::var("VASU_TEST_LIB").unwrap())).unwrap();
+        let d = zoom_patch(&files["panorama/scripts/vindicta_scope_fov/vindicta_scope_fov.vjs_c"], Some(1.35)).unwrap();
+        let src = vres::blocks(&d).into_iter().find(|(k, _)| k == "DATA").unwrap().1;
+        std::fs::write(std::env::var("VASU_TEST_OUT").unwrap(), src).unwrap();
+    }
+    /// на настоящем моде: VASU_TEST_MOD=pak.vpk cargo test -- --ignored settings_plus
+    #[test]
+    #[ignore]
+    fn settings_plus() {
+        let files = vpk::read(&std::env::var("VASU_TEST_MOD").unwrap()).unwrap();
+        let out = std::env::var("VASU_TEST_OUT").unwrap();
+        for (own, marks) in [(false, ["hud._spScopeFovOwner", "(ratio||lastRatio)"]), (true, ["\"use strict\";const SCOPE_ASPECT=1.4;", "p.visible=false});return;"])] {
+            let mut f = files.clone();
+            assert!(settings_plus_patch(&mut f, own).unwrap());
+            for (k, mark) in ["sp_hud", "sp_video"].iter().zip(marks) {
+                let text = String::from_utf8_lossy(&f[&format!("panorama/scripts/{k}.vts_c")]).into_owned();
+                assert!(text.contains(mark), "{k} {own}");
+            }
+            if own {
+                vpk::write(&out, &f).unwrap();
+            }
+        }
+    }
     /// на настоящем паке: VASU_TEST_HUD=hud.vpk VASU_TEST_OUT=out.vpk cargo test -- --ignored damage
     #[test]
     #[ignore]
@@ -1510,7 +1910,34 @@ mod t {
         damage_tab(&mut files, 1, 150, true).unwrap();
         menu_ru(&mut files, true).unwrap();
         ammo_size(&mut files, true).unwrap();
+        let lib = std::env::var("VASU_TEST_LIB").unwrap();
+        files.extend(vpk::read(&format!("{lib}/theme_pink.vpk")).unwrap());
+        pink_points(&mut files, &std::env::var("VASU_TEST_GAME").unwrap());
+        let cols = [[0, 128, 255], rgb(PINK_HEX), rgb("#00ff00"), rgb("bad")];
+        paint(&mut files, &cols).unwrap();
+        colors_tab(&mut files, &cols).unwrap();
+        camera_tab(&mut files, 2.35, 1.35, true).unwrap();
         vpk::write(&std::env::var("VASU_TEST_OUT").unwrap(), &files).unwrap();
+    }
+    /// на настоящей игре: VASU_TEST_GAME=.../citadel/pak01_dir.vpk cargo test -- --ignored pink
+    #[test]
+    #[ignore]
+    fn pink() {
+        let mut files = vpk::Files::new();
+        pink_points(&mut files, &std::env::var("VASU_TEST_GAME").unwrap());
+        assert_eq!(files.len(), 3, "{:?}", files.keys());
+        for d in files.values() {
+            let t = vres::blocks(d).into_iter().find(|(k, _)| k == "DATA").unwrap().1;
+            assert_eq!(t[..4], crc32fast::hash(&t[6..]).to_le_bytes());
+            assert!(!t[6..40].starts_with(b"panorama/") && t.ends_with(b"}\n"));
+        }
+    }
+    #[test]
+    fn colors() {
+        assert_eq!(tint("a #ff9ec099 #35101f", rgb(PINK_HEX)), "a #ff9ec099 #35101f");
+        assert_eq!(tint("a #ff9ec099 #35101f", [0, 200, 100]), "a #00c86499 #002c16");
+        assert_eq!((bar_color(0.0), bar_color(0.5), bar_color(1.0)), ([0, 0, 0], [0, 255, 255], [255, 255, 255]));
+        assert!(live_css(2, 25).contains(".HudppCM25 .weapon_ammo { color: #00ffff; }"));
     }
     #[test]
     fn text() {
@@ -1529,5 +1956,14 @@ mod t {
         assert_eq!(set_video("{\n\t\"setting.x\"\t\t\"1\"\r\n}", "y", "3").matches("\"setting.y\"").count(), 1);
         assert_eq!(fmt_g(1.0), "1");
         assert_eq!(fmt_g(0.85), "0.85");
+    }
+}
+
+#[cfg(test)]
+mod extras_test {
+    #[test]
+    fn extras_and_bundled_are_seeds() {
+        assert!(super::EXTRAS.iter().all(|n| super::SEEDS.iter().any(|s| s.2 == *n)));
+        assert!(super::BUNDLED.iter().all(|b| super::SEEDS.iter().any(|s| s.0 == b.0)));
     }
 }

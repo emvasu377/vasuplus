@@ -10,7 +10,7 @@
 
 1. Скачайте файл по ссылке выше (около 280 МБ).
 2. Запустите его. Ничего дополнительно ставить не нужно.
-3. Выберите папку, куда распаковать моды. Ярлык на рабочем столе появится сам.
+3. Выберите папку, куда распаковать моды. Ярлык на рабочем столе появится сам. Там же отмечены мои моды (Better Builds, Deadlock PLUS, EMVASU outlines, VASU+ Hit Flash, Show Rank): снимите галочки с ненужных.
 4. Папку Deadlock программа найдёт сама, а если не найдёт, спросит.
 5. Сам запуск ничего в игру не ставит: закройте Deadlock, отметьте нужное и нажмите **Применить**. Моды включаются только вручную.
 
@@ -21,11 +21,14 @@
 ## Что умеет
 
 - **Оптимизация.** Настройки взяты из паков CompLock (deadlockconfig.com): HUD++, исправления движка, урезанные эффекты и физика, угол обзора. Прирост FPS оценивается по данным того же сайта.
-- **Мои моды.** Скин, звуки и прицел Виндикты, моды героев, розовая тема HUD, полоска HP, голосовые напоминания о таймерах.
+- **EMVASU mods.** Набор VASU+: скин, звуки и прицел Виндикты, скины Хейзы, Венатора и Виолет, Custom HUD colors, голосовые напоминания, EMVASU outlines, VASU+ Hit Flash, Better Builds, Deadlock PLUS, Show Rank.
+- **Мои моды.** Всё, что вы скачали или добавили сами. Удалить мод можно корзиной на карточке.
 - **Моды.** Каталог GameBanana: мод ставится в одно нажатие. Свои моды в формате `.vpk`, `.zip`, `.rar` или `.7z`: части мода включаются по отдельности, конфликты файлов программа разводит сама.
 - **Урон.** Вид и размер цифр урона, показ без анимации.
 - **Графика.** Правка `video.txt` и готовые наборы настроек.
 - Кнопка «Сбросить» возвращает все настройки к изначальным.
+
+Внутри exe без изменений лежат чужие моды по лицензии CC BY-NC-ND 4.0: [Better Builds](https://gamebanana.com/mods/725437) (paul lock), [Deadlock PLUS](https://gamebanana.com/mods/746953) (landyyssy), [Show Rank](https://gamebanana.com/mods/681028) (Hanturaya).
 
 ## Скриншоты
 
@@ -71,7 +74,7 @@ VASU+ is a Windows app that installs performance tweaks and mods for Deadlock.
 
 1. Download the file above (about 280 MB).
 2. Run it. Nothing else needs to be installed.
-3. Choose a folder to unpack the mods into. A desktop shortcut is created for you.
+3. Choose a folder to unpack the mods into. A desktop shortcut is created for you. The same window has my mods ticked (Better Builds, Deadlock PLUS, EMVASU outlines, VASU+ Hit Flash, Show Rank): untick any you do not want.
 4. The app finds your Deadlock folder on its own and asks you if it can't.
 5. Close Deadlock, pick what you want, and press **Apply** («Применить»). The app creates the `addons` folder, updates `gameinfo.gi` (with a backup), and copies the mods.
 
@@ -80,11 +83,14 @@ If Windows shows "Windows protected your PC", click **More info → Run anyway**
 ### What it does
 
 - **Optimization.** Settings from the CompLock packs (deadlockconfig.com): the HUD++ interface, engine fixes, reduced effects and physics, field of view. FPS gain estimates come from the same site.
-- **My mods.** Vindicta skin, sounds and crosshair, hero mods, pink HUD theme, health bar styles, voice reminders for map timers.
+- **EMVASU mods.** The VASU+ set: Vindicta skin, sounds and crosshair, Haze, Venator and Violet skins, Custom HUD colors, voice reminders, EMVASU outlines, VASU+ Hit Flash, Better Builds, Deadlock PLUS, Show Rank.
+- **My mods.** Everything you downloaded or added. The bin button on a card deletes a mod.
 - **Mods.** GameBanana catalog with one-click install. You can also add your own `.vpk`, `.zip`, `.rar` or `.7z` mods: parts of a mod can be toggled separately and file conflicts are fixed automatically.
 - **Damage.** Look and size of damage numbers, with or without animation.
 - **Graphics.** Edits `video.txt` and offers ready presets.
 - **Reset** restores all settings to the defaults.
+
+The exe includes these mods by other authors, unchanged, under CC BY-NC-ND 4.0: [Better Builds](https://gamebanana.com/mods/725437) (paul lock), [Deadlock PLUS](https://gamebanana.com/mods/746953) (landyyssy), [Show Rank](https://gamebanana.com/mods/681028) (Hanturaya).
 
 ### Screenshots
 
