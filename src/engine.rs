@@ -1085,7 +1085,7 @@ impl Engine {
             let vin = st(sel, "vin") != "off" && !(b(sel, "vin.zoom.std") && st(sel, "vin.scope") == "std");
             let fov = if b(sel, "fov.auto") { 1.75 } else { f(sel, "fov").max(1.75) };
             let zoom = if b(sel, "vin.zoom.std") { 3.5 } else { f(sel, "vin.zoom") };
-            let key = format!("hud14|{vin}|{fov}|{zoom}|{cols:?}|{game_stamp:?}|{ru}|{mode}|{size}|{still}|{}|{crc}|{theme}|{voice}|{:?}|{lead}|{:?}|{}", hudfile.unwrap_or("None"), if voice { trig.clone() } else { vec![] }, want,
+            let key = format!("hud16|{vin}|{fov}|{zoom}|{cols:?}|{game_stamp:?}|{ru}|{mode}|{size}|{still}|{}|{crc}|{theme}|{voice}|{:?}|{lead}|{:?}|{}", hudfile.unwrap_or("None"), if voice { trig.clone() } else { vec![] }, want,
                               self.libsig(&["theme_pink.vpk", "voice_hud.vpk"]));
             let lib = lib.clone();
             let trig = trig.clone();
@@ -1121,6 +1121,7 @@ impl Engine {
                         colors_tab(&mut files, &cols)?;
                     }
                     camera_tab(&mut files, fov, zoom, vin)?;
+                    minimap_style(&mut files)?;
                     if voice {
                         voice_menu(&mut files, &trig)?;
                     }
@@ -2062,6 +2063,23 @@ function HudppMuted(name) {
     })
 }
 
+/// Вкладка «Миникарта»: упрощённая (HUD++) или обычная карта игры. Все стили упрощённой висят на классе HudppCleanMM.
+fn minimap_style(files: &mut vpk::Files) -> R<()> {
+    let mut script = |name: &str, f: &dyn Fn(String) -> R<String>| -> R<()> {
+        let k = format!("panorama/scripts/{name}.vjs_c");
+        let d = vres::edit_data(files.get(&k).ok_or_else(|| format!("в HUD++ нет {name}"))?, f)?;
+        files.insert(k, d);
+        Ok(())
+    };
+    script("hudpp_settings", &|s| {
+        let s = swap(s, "var DEFAULTS = {", "var DEFAULTS = {\n    mmClean: true,")?;
+        swap(s, "var TOGGLES = {", "var TOGGLES = { mmClean: \"HudppCleanMM\",")
+    })?;
+    script("hudpp_menu", &|s| {
+        let s = swap(s, "var RU = {", "var RU = { \"Map\": \"Карта\", \"Simplified\": \"Упрощённая\", \"Original\": \"Обычная\",")?;
+        swap(s, "function minimapTab(parent) {", "function minimapTab(parent) {\n    choiceRow(section(parent, \"\"), { key: \"mmClean\", title: \"Map\", options: [[{ mmClean: true }, \"Simplified\"], [{ mmClean: false }, \"Original\"]] });")
+    })
+}
 /// Вкладка «Тайминги» в ESC-меню: напоминания включаются и выключаются прямо в игре.
 fn voice_menu(files: &mut vpk::Files, trig: &[(i64, bool)]) -> R<()> {
     let mut script = |name: &str, f: &dyn Fn(String) -> R<String>| -> R<()> {
@@ -2099,14 +2117,15 @@ fn voice_menu(files: &mut vpk::Files, trig: &[(i64, bool)]) -> R<()> {
 
   function hudTab(parent) {{"#))
     })?;
-    // седьмая вкладка не влезает в ряд: сжимаем отступы
+    // семь вкладок в ряд: ужимаем, а если всё равно не влезли — ряд прокручивается, а не обрезается в «..»
     let k = "panorama/styles/hudpp_menu.vcss_c";
     let d = style_patch(files.get(k).ok_or("в HUD++ нет стиля hudpp_menu")?, "
 .HudppTab_vo .HudppBodyVo { visibility: visible; }
-.HudppTabs { padding: 0px 8px; }
-.HudppTab { padding: 9px 6px 7px 6px; }
-.HudppRu .HudppTab { padding: 9px 6px 7px 6px; }
-.HudppRu .HudppTabLabel { font-size: 13px; }
+.HudppTabs { padding: 0px 4px; overflow: scroll squish; }
+.HudppTab { padding: 9px 4px 7px 4px; }
+.HudppRu .HudppTab { padding: 9px 4px 7px 4px; }
+.HudppTabLabel { font-size: 12px; letter-spacing: 0px; }
+.HudppRu .HudppTabLabel { font-size: 12px; }
 ")?;
     files.insert(k.into(), d);
     Ok(())
@@ -2123,6 +2142,7 @@ mod t {
         menu_ru(&mut files, true).unwrap();
         damage_tab(&mut files, 0, 100, false).unwrap();
         camera_tab(&mut files, 1.75, 1.35, true).unwrap();
+        minimap_style(&mut files).unwrap();
         voice_menu(&mut files, &[(120, true), (180, false), (300, true), (480, true)]).unwrap();
         let mut v = vpk::read("lib/voice_hud.vpk").unwrap();
         let k = "panorama/scripts/timer_audio.vjs_c";
