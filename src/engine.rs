@@ -1085,7 +1085,7 @@ impl Engine {
             let vin = st(sel, "vin") != "off" && !(b(sel, "vin.zoom.std") && st(sel, "vin.scope") == "std");
             let fov = if b(sel, "fov.auto") { 1.75 } else { f(sel, "fov").max(1.75) };
             let zoom = if b(sel, "vin.zoom.std") { 3.5 } else { f(sel, "vin.zoom") };
-            let key = format!("hud16|{vin}|{fov}|{zoom}|{cols:?}|{game_stamp:?}|{ru}|{mode}|{size}|{still}|{}|{crc}|{theme}|{voice}|{:?}|{lead}|{:?}|{}", hudfile.unwrap_or("None"), if voice { trig.clone() } else { vec![] }, want,
+            let key = format!("hud17|{vin}|{fov}|{zoom}|{cols:?}|{game_stamp:?}|{ru}|{mode}|{size}|{still}|{}|{crc}|{theme}|{voice}|{:?}|{lead}|{:?}|{}", hudfile.unwrap_or("None"), if voice { trig.clone() } else { vec![] }, want,
                               self.libsig(&["theme_pink.vpk", "voice_hud.vpk"]));
             let lib = lib.clone();
             let trig = trig.clone();
@@ -1117,9 +1117,7 @@ impl Engine {
                     damage_tab(&mut files, mode, size, still)?;
                     menu_ru(&mut files, ru)?;
                     ammo_size(&mut files, theme)?;
-                    if theme {
-                        colors_tab(&mut files, &cols)?;
-                    }
+                    colors_tab(&mut files, theme.then_some(&cols), &game_ui)?;
                     camera_tab(&mut files, fov, zoom, vin)?;
                     minimap_style(&mut files)?;
                     if voice {
@@ -1807,7 +1805,7 @@ const MENU_RU: &str = r##"var RU = {
     "Crosshair": "Прицел", "Hit markers": "Попадания", "Minimap": "Миникарта", "Damage": "Урон",
     "Reset HUD": "Сбросить HUD", "Reset minimap": "Сбросить миникарту", "Reset crosshair": "Сбросить прицел", "Reset hit markers": "Сбросить отметки", "Reset damage": "Сбросить урон",
     "Undo": "Отменить", "Reset": "Сброс", "Back to the game": "Вернуться в игру", "Close the color bar": "Закрыть палитру", "Any color: opens the color bar": "Любой цвет: открыть палитру", "By": "Авторы",
-    "Colors": "Цвета", "Reset colors": "Сбросить цвета", "Abilities": "Способности", "Stamina": "Стамина", "Upgrades": "Прокачка",
+    "Colors": "Цвета", "Health frame": "Рамка здоровья", "Health fill": "Заливка здоровья", "Reset colors": "Сбросить цвета", "Abilities": "Способности", "Stamina": "Стамина", "Upgrades": "Прокачка",
     "Ammo": "Патроны", "Current": "Текущие", "Magazine": "Магазин",
     "Field of view": "Угол обзора", "Presets": "Пресеты", "Default": "Стандарт", "Standard": "Стандарт", "Vindicta ult zoom": "Зум ульты Виндикты", "Zoom": "Зум", "Reset camera": "Сбросить камеру",
     "Numbers": "Цифры", "Hits": "Попадания", "Total": "Суммой", "Hidden": "Скрыты", "No Animation": "Без анимации", "Numbers appear at once, without the pop.": "Цифры появляются сразу, без эффекта.",
@@ -1985,8 +1983,32 @@ fn live_css(group: usize, n: u32) -> String {
     tint(&css, bar_color(n as f32 / 50.0))
 }
 
-/// Вкладка «Цвета» в меню игры. -1 (по умолчанию) = цвет, выбранный в VASU+.
-fn colors_tab(files: &mut vpk::Files, cols: &[[u8; 3]; 4]) -> R<()> {
+/// Своя полоска здоровья: класс и ключ в меню, строка, цвет игры для образца.
+const HP_COLORS: [(&str, &str, &str, &str); 2] = [("HudppHF", "colHpF", "Health frame", "#142304"), ("HudppHL", "colHpL", "Health fill", "#FFEFD7")];
+
+/// Рамка (с плашкой у числа) и заливка. Мало HP: рамка остаётся красной, как в игре.
+fn hp_css() -> String {
+    (0..=50).map(|n| {
+        let [r, g, b] = bar_color(n as f32 / 50.0);
+        let (f, l) = (format!(".HudppHF{n}"), format!(".HudppHL{n}"));
+        format!("\n{f} #health_bar_frame, {f} .healthBacker {{ wash-color: #{r:02x}{g:02x}{b:02x}; }}\n{f} .healthLow #health_bar_frame {{ wash-color: #cc340a; }}\n{l} #health_bar .ProgressBarLeft {{ background-image: none; background-color: #{r:02x}{g:02x}{b:02x}; }}")
+    }).collect()
+}
+
+/// Вкладка «Цвета» в меню игры. -1 (по умолчанию) = цвет, выбранный в VASU+, у здоровья цвет игры.
+/// cols = None: тема выключена, на вкладке только здоровье. Стилей здоровья в HUD++ нет, они берутся из игры.
+fn colors_tab(files: &mut vpk::Files, cols: Option<&[[u8; 3]; 4]>, game_pak: &str) -> R<()> {
+    let names = ["panorama/styles/hud_health.vcss_c", "panorama/styles/hud_health_container.vcss_c"];
+    let game = vpk::read_game(game_pak, &names).unwrap_or_default();
+    let css = hp_css();
+    for k in names {
+        // косметика: если игра изменила формат стиля, остаётся её цвет, а не ошибка «Применить»
+        if let Some(d) = files.get(k).or_else(|| game.get(k)).and_then(|d| no_images(d).and_then(|d| style_patch(&d, &css).ok())) {
+            files.insert(k.into(), d);
+        }
+    }
+    let theme: &[_] = if cols.is_some() { &THEME_COLORS } else { &[] };
+    let keys = || theme.iter().map(|c| (c.2, c.1, c.3)).chain(HP_COLORS.iter().map(|c| (c.1, c.0, c.2)));
     let mut script = |name: &str, f: &dyn Fn(String) -> R<String>| -> R<()> {
         let k = format!("panorama/scripts/{name}.vjs_c");
         let d = vres::edit_data(files.get(&k).ok_or_else(|| format!("в HUD++ нет {name}"))?, f)?;
@@ -1994,14 +2016,15 @@ fn colors_tab(files: &mut vpk::Files, cols: &[[u8; 3]; 4]) -> R<()> {
         Ok(())
     };
     script("hudpp_settings", &|s| {
-        let defs: String = THEME_COLORS.iter().map(|c| format!(" {}: -1,", c.2)).collect();
-        let steps: String = THEME_COLORS.iter().map(|c| format!("\n    {}: {{ min: -1, max: 50, step: 1, cls: \"{}\" }},", c.2, c.1)).collect();
+        let defs: String = keys().map(|c| format!(" {}: -1,", c.0)).collect();
+        let steps: String = keys().map(|c| format!("\n    {}: {{ min: -1, max: 50, step: 1, cls: \"{}\" }},", c.0, c.1)).collect();
         let s = swap(s, "var DEFAULTS = {", &format!("var DEFAULTS = {{\n   {defs}"))?;
         swap(s, "var STEPS = {", &format!("var STEPS = {{{steps}"))
     })?;
     script("hudpp_menu", &|s| {
-        let app: Vec<String> = THEME_COLORS.iter().zip(cols).map(|(t, [r, g, b])| format!("{}: \"#{r:02X}{g:02X}{b:02X}\"", t.2)).collect();
-        let rows: String = THEME_COLORS.iter().map(|c| format!("\n    colorRow(sec, \"{}\", \"{}\");", c.2, c.3)).collect();
+        let mut app: Vec<String> = theme.iter().zip(cols.into_iter().flatten()).map(|(t, [r, g, b])| format!("{}: \"#{r:02X}{g:02X}{b:02X}\"", t.2)).collect();
+        app.extend(HP_COLORS.iter().map(|c| format!("{}: \"{}\"", c.1, c.3)));
+        let rows: String = keys().map(|c| format!("\n    colorRow(sec, \"{}\", \"{}\");", c.0, c.2)).collect();
         let s = swap(s, "[\"dmg\", \"Damage\"]]", "[\"dmg\", \"Damage\"], [\"col\", \"Colors\"]]")?;
         let s = swap(s, "t[0] === \"dmg\" || ", "t[0] === \"dmg\" || t[0] === \"col\" || ")?;
         let s = swap(s, "var RESET = {", "var RESET = { col: \"Reset colors\",")?;
@@ -2011,8 +2034,8 @@ fn colors_tab(files: &mut vpk::Files, cols: &[[u8; 3]; 4]) -> R<()> {
         let s = swap(s, "swatch.style.backgroundColor = barColor(v / 50);", "swatch.style.backgroundColor = v < 0 ? APPCOL[key] : barColor(v / 50);")?;
         swap(s, "function hudTab(parent) {", &format!("var APPCOL = {{ {} }};\n  function colorsTab(parent) {{\n    var sec = section(parent, \"Colors\");{rows}\n  }}\n\n  function hudTab(parent) {{", app.join(", ")))
     })?;
-    let all: Vec<String> = (0..4).map(|g| (0..=50).map(|n| live_css(g, n)).collect()).collect();
-    for (g, (.., styles)) in THEME_COLORS.iter().enumerate() {
+    let all: Vec<String> = (0..theme.len()).map(|g| (0..=50).map(|n| live_css(g, n)).collect()).collect();
+    for (g, (.., styles)) in theme.iter().enumerate() {
         for name in *styles {
             let k = format!("panorama/styles/{name}.vcss_c");
             if let Some(d) = files.get(&k) {
@@ -2141,6 +2164,9 @@ mod t {
         let mut files = vpk::read(&std::env::var("VASU_TEST_MOD").unwrap()).unwrap();
         menu_ru(&mut files, true).unwrap();
         damage_tab(&mut files, 0, 100, false).unwrap();
+        ammo_size(&mut files, false).unwrap();
+        colors_tab(&mut files, None, &std::env::var("VASU_TEST_GAME").unwrap()).unwrap();
+        assert!(files.contains_key("panorama/styles/hud_health.vcss_c") && files.contains_key("panorama/styles/hud_health_container.vcss_c"));
         camera_tab(&mut files, 1.75, 1.35, true).unwrap();
         minimap_style(&mut files).unwrap();
         voice_menu(&mut files, &[(120, true), (180, false), (300, true), (480, true)]).unwrap();
@@ -2200,7 +2226,7 @@ mod t {
         pink_points(&mut files, &std::env::var("VASU_TEST_GAME").unwrap());
         let cols = [[0, 128, 255], rgb(PINK_HEX), rgb("#00ff00"), rgb("bad")];
         paint(&mut files, &cols).unwrap();
-        colors_tab(&mut files, &cols).unwrap();
+        colors_tab(&mut files, Some(&cols), &std::env::var("VASU_TEST_GAME").unwrap()).unwrap();
         camera_tab(&mut files, 2.35, 1.35, true).unwrap();
         vpk::write(&std::env::var("VASU_TEST_OUT").unwrap(), &files).unwrap();
     }
