@@ -22,7 +22,6 @@ pub enum Msg {
 
 pub struct Tex {
     pub side_logo: Option<TextureHandle>,
-    pub banner_logo: Option<TextureHandle>,
     pub wordmark: Option<TextureHandle>,
 }
 
@@ -74,8 +73,12 @@ pub struct Main {
     asked: bool,
     /// открытое окно мода: own:vin, item:<id>, grp:<группа>
     pub detail: Option<String>,
-    /// (версия, ссылка на релиз), если на GitHub вышла новее
-    update: Option<(String, String)>,
+    /// (версия, ссылка на exe, размер), если на GitHub вышла новее
+    update: Option<(String, String, u64)>,
+    /// идёт установка заново после обновления игры: в конце сообщить об этом
+    repairing: bool,
+    /// идёт замер FPS
+    pub benching: bool,
 }
 
 impl Main {
@@ -148,9 +151,26 @@ impl Main {
                 std::thread::sleep(std::time::Duration::from_secs(5));
             });
         }
-        let tex = Tex { side_logo: blended(ctx, 176, SIDE, 1.0), banner_logo: blended(ctx, 128, BG, 0.5), wordmark: wordmark(ctx) };
+        // gameinfo.gi изменился или игру закрыли: проверить, не слетело ли поставленное
+        {
+            let (tx, ctx, running, gi) = (tx.clone(), ctx.clone(), running.clone(), eng.gi.clone());
+            let game_pak = format!("{}/pak01_dir.vpk", eng.citadel);
+            std::thread::spawn(move || {
+                let mut last = None;
+                loop {
+                    let mtime = |p: &str| std::fs::metadata(p).and_then(|m| m.modified()).ok();
+                    let now = Some((mtime(&gi), mtime(&game_pak), running.load(Ordering::Relaxed)));
+                    if now != last {
+                        last = now;
+                        Main::post(&tx, &ctx, Main::repair);
+                    }
+                    std::thread::sleep(std::time::Duration::from_secs(10));
+                }
+            });
+        }
+        let tex = Tex { side_logo: blended(ctx, 176, SIDE, 1.0), wordmark: wordmark(ctx) };
         let mut m = Main { eng, sel, tab: 0, busy: false, status: String::new(), prog: 0.0, tx, rx, running, tex, bufs: HashMap::new(),
-            db: db::Db::default(), mods_ver: 0, conf: HashMap::new(), conf_ver: u64::MAX, ctx: ctx.clone(), asked: false, detail: None, update: None };
+            db: db::Db::default(), mods_ver: 0, conf: HashMap::new(), conf_ver: u64::MAX, ctx: ctx.clone(), asked: false, detail: None, update: None, repairing: false, benching: false };
         {
             let (tx, ctx) = (m.tx.clone(), ctx.clone());
             std::thread::spawn(move || {
@@ -164,6 +184,10 @@ impl Main {
         }
         let mode = m.hud_detect();
         m.sel.insert("hud.mode".into(), mode.into());
+        // оба были включены ещё до этого правила: остаётся яркое освещение
+        if m.exclude("opt.brighterlighting") {
+            m.save_sel();
+        }
         // чужие паки в addons сразу становятся модами приложения (в песочнице разработки не трогаем)
         // и только после первого «Применить»: сам запуск программы в папке игры ничего не трогает
         if std::env::var("MYLOCK_DATA").is_err() && m.eng.state.get("applied").is_some() {
@@ -178,6 +202,30 @@ impl Main {
     }
 
     /// Выполнить f в окне (из любого потока).
+    fn update_app(&mut self, url: String, size: u64) {
+        self.busy = true;
+        self.status = "Скачиваю обновление…".to_string();
+        let (tx, ctx) = (self.tx.clone(), self.ctx.clone());
+        std::thread::spawn(move || {
+            let mut last = 0;
+            let r = engine::self_update(&url, size, &mut |done, total| {
+                let pc = done * 100 / total.max(1);
+                if pc != last {
+                    last = pc;
+                    Main::post(&tx, &ctx, move |m| m.prog = pc as f32 / 100.0);
+                }
+            });
+            match r {
+                Ok(()) => ctx.send_viewport_cmd(egui::ViewportCommand::Close),
+                Err(e) => Main::post(&tx, &ctx, move |m| {
+                    m.busy = false;
+                    m.prog = 0.0;
+                    m.status = format!("не удалось обновить: {e}");
+                }),
+            }
+        });
+    }
+
     pub fn post(tx: &Sender<Msg>, ctx: &egui::Context, f: impl FnOnce(&mut Main) + Send + 'static) {
         let _ = tx.send(Msg::Ui(Box::new(f)));
         ctx.request_repaint();
@@ -195,7 +243,19 @@ impl Main {
     }
     pub fn set(&mut self, k: &str, v: impl Into<Value>) {
         self.sel.insert(k.into(), v.into());
+        self.exclude(k);
         self.changed(k);
+    }
+
+    /// Выключает пункт, несовместимый с только что включённым, и говорит об этом окном.
+    fn exclude(&mut self, key: &str) -> bool {
+        let Some(off) = engine::exclude(&mut self.sel, key) else { return false };
+        msg_info(if off == "fps.light" {
+            "«Урезать освещение и постобработку» идёт поверх «Яркого освещения» и убирает его эффект, вместе они не работают. Тумблер «Урезать освещение и постобработку» выключен. Нажмите «Применить»."
+        } else {
+            "«Урезать освещение и постобработку» идёт поверх «Яркого освещения» и убирает его эффект, вместе они не работают. Тумблер «Яркое освещение» выключен. Нажмите «Применить»."
+        });
+        true
     }
 
     fn hud_detect(&self) -> String {
@@ -327,6 +387,7 @@ impl Main {
                 if btn(ui, label).clicked() {
                     for k in keys {
                         self.sel.insert(k.clone(), val.into());
+                        self.exclude(k);
                     }
                     self.changed(&keys[0]);
                 }
@@ -336,17 +397,12 @@ impl Main {
     pub fn banner(&self, ui: &mut Ui, title: &str, text: &str) {
         ui.add_space(6.0);
         let w = ui.available_width();
-        ui.horizontal(|ui| {
-            ui.vertical(|ui| {
-                ui.set_width(w - 150.0);
-                ui.add_space(20.0);
-                ui.label(tb(title, 28.0, TXT));
-                ui.add_space(4.0);
-                wrap(ui, text, 14.5, MUT);
-            });
-            if let Some(tx) = &self.tex.banner_logo {
-                ui.add(egui::Image::new(tx).fit_to_exact_size(Vec2::splat(128.0)));
-            }
+        ui.vertical(|ui| {
+            ui.set_width(w);
+            ui.add_space(20.0);
+            ui.label(tb(title, 28.0, TXT));
+            ui.add_space(4.0);
+            wrap(ui, text, 14.5, MUT);
         });
     }
     /// Ряд кадров мода из lib/modimg/<prefix>_*.
@@ -436,12 +492,74 @@ impl Main {
             _ => engine::off_sel(),
         };
         for (k, v) in cur {
-            if k.starts_with("vin") || k.starts_with("theme") || k.starts_with("voice") || k.starts_with("mod.") {
+            if k.starts_with("vin") || k.starts_with("theme") || k.starts_with("voice") || k.starts_with("mod.") || k.starts_with("snow.") {
                 sel.insert(k, v);
             }
         }
         engine::derive(&mut sel);
         self.apply_sel(sel);
+    }
+
+    /// Обновление игры стёрло поставленное: ставим применённое заново.
+    fn repair(&mut self) {
+        if self.busy || engine::game_running() || !(self.eng.wiped() || self.eng.outdated_layouts()) {
+            return;
+        }
+        let Some(Value::Object(sel)) = self.eng.state.get("applied").cloned() else { return };
+        self.repairing = true;
+        self.apply_sel(sel);
+    }
+
+    /// Кнопка в боковой панели: то же самое по просьбе, с ответом в любом случае.
+    fn check(&mut self) {
+        if self.busy {
+            return;
+        }
+        if self.game_on() {
+            msg_err("Deadlock запущен. Закройте игру и нажмите «Проверить» снова.");
+        } else if self.eng.owned().is_empty() {
+            msg_info("Приложением в игру пока ничего не поставлено, проверять нечего.");
+        } else if self.eng.drifted() {
+            if let Some(Value::Object(sel)) = self.eng.state.get("applied").cloned() {
+                self.repairing = true;
+                self.apply_sel(sel);
+            }
+        } else {
+            msg_info("Проверил: всё на месте, ничего не слетело.");
+        }
+    }
+
+    pub fn ask_bench(&mut self) {
+        if !self.game_on() {
+            msg_info("Сначала запустите Deadlock и откройте реплей любого матча, потом нажмите «Проверить систему» снова.");
+            return;
+        }
+        ask("Проверить систему", "1. В Deadlock откройте реплей матча и ускорьте его кнопками скорости.\n2. Лимит FPS в игре должен быть выключен.\n3. Нажмите «Да», разрешите запрос Windows и сразу переключитесь в игру.\n\nЧерез 15 секунд начнётся замер, он идёт минуту. Потом вернитесь сюда за советом.", Act::Bench);
+    }
+
+    fn bench(&mut self) {
+        self.benching = true;
+        let (tx, ctx) = (self.tx.clone(), self.ctx.clone());
+        std::thread::spawn(move || {
+            let r = crate::bench::run();
+            Main::post(&tx, &ctx, move |m| m.bench_done(r));
+        });
+    }
+
+    fn bench_done(&mut self, r: engine::R<(f64, f64)>) {
+        self.benching = false;
+        let (avg, low) = match r {
+            Ok(v) => v,
+            Err(e) => return msg_err(&e),
+        };
+        let (mode, name) = crate::bench::advise(avg);
+        let head = format!("{}: {avg:.0}\n{}: {low:.0}", tr("Средний FPS на реплее"), tr("1% низкий"));
+        if self.s("hud.mode") == mode {
+            msg_info(&format!("{head}\n\n{} «{}».", tr("У вас уже стоит советуемый режим"), tr(name)));
+        } else {
+            let text = format!("{head}\n\n{} «{}». {}", tr("Советую общий режим"), tr(name), tr("Поставить его? Ваш выбор пунктов HUD заменится, потом закройте игру и нажмите «Применить»."));
+            ask("Результат замера", &text, Act::Mode(mode));
+        }
     }
 
     pub fn apply(&mut self) {
@@ -489,6 +607,7 @@ impl Main {
                 Msg::Done(r) => {
                     self.busy = false;
                     self.prog = 0.0;
+                    let repaired = std::mem::take(&mut self.repairing);
                     match r {
                         Ok(st) => {
                             for k in ["owned", "first_run", "applied", "applied_custom"] {
@@ -499,6 +618,11 @@ impl Main {
                             self.eng.state["sel"] = Value::Object(self.cur_sel());
                             self.eng.save();
                             self.status.clear();
+                            if self.eng.owned().values().any(|r| r["stale"] == true) {
+                                msg_info("Часть модов ещё не обновлена под новую версию игры. Чтобы игра не падала, их изменения интерфейса временно выключены, остальное работает.\n\nКогда авторы обновят моды, нажмите «Обновить данные паков» и «Применить».");
+                            } else if repaired {
+                                msg_info("После обновления Deadlock настройки слетели. VASU+ поставила всё заново.");
+                            }
                         }
                         Err(e) => {
                             msg_err(&e);
@@ -552,7 +676,7 @@ impl Main {
                 return;
             }
             egui::ScrollArea::vertical().id_salt(self.tab).auto_shrink([false, false]).show(ui, |ui| {
-                ui.set_width(ui.available_width() - 10.0);
+                ui.set_width(ui.available_width() - 20.0);
                 match self.tab {
                     0 => crate::tabs::tab_packs(self, ui),
                     1 => crate::tabs::tab_emvasu(self, ui),
@@ -564,14 +688,16 @@ impl Main {
                 ui.add_space(20.0);
             });
         });
-        // новая версия на GitHub: мелкая надпись в правом нижнем углу, клик открывает релиз
-        if let Some((ver, url)) = &self.update {
-            egui::Area::new(egui::Id::new("update")).anchor(egui::Align2::RIGHT_BOTTOM, Vec2::new(-22.0, -10.0)).show(root.ctx(), |ui| {
-                let r = egui::Frame::new().fill(CARD2).corner_radius(CornerRadius::same(255)).inner_margin(Margin::symmetric(12, 4)).show(ui, |ui| {
-                    ui.label(t(format!("Вышло обновление {ver} — обновите"), 12.0, ACCT));
-                }).response.interact(Sense::click()).on_hover_cursor(egui::CursorIcon::PointingHand);
-                if r.clicked() {
-                    crate::win::open(url);
+        // новая версия на GitHub: метка в правом верхнем углу под кнопками окна, клик скачивает её и перезапускает программу
+        if let Some((ver, url, size)) = self.update.clone().filter(|_| !self.busy) {
+            egui::Area::new(egui::Id::new("update")).anchor(egui::Align2::RIGHT_TOP, Vec2::new(-8.0, 41.0)).show(root.ctx(), |ui| {
+                // картинка в стиле логотипа; под курсором белеет и подсказывает версию
+                let img = egui::Image::new(egui::include_image!("../lib/update.png")).fit_to_exact_size(Vec2::new(122.0, 52.0)).sense(Sense::click());
+                let id = ui.next_auto_id();
+                let hot = ui.ctx().read_response(id).is_some_and(|r| r.hovered());
+                let r = ui.add(img.tint(if hot { Color32::from_rgb(255, 150, 215) } else { Color32::from_gray(225) }));
+                if r.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text(tr(&format!("Обновить до {ver}"))).clicked() {
+                    self.update_app(url, size);
                 }
             });
         }
@@ -600,13 +726,21 @@ impl Main {
                     }
                     // путь игры: клик меняет папку (или указывает, если её не нашли)
                     let (txt, c) = match &self.eng.game { Some(g) => (format!("v{}   ·   {g}   ·   сменить папку", env!("CARGO_PKG_VERSION")), MUT), None => ("папка игры не найдена — нажмите, чтобы указать".into(), WARN) };
-                    ui.horizontal(|ui| {
+                    let row = ui.horizontal(|ui| {
                         if ui.add(egui::Label::new(t(txt, 12.0, c)).sense(Sense::click())).on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
                             pick_game(self);
                         }
                         ui.label(t("   ·  ", 12.0, MUT));
                         lang_switch(ui);
-                    });
+                    }).response.rect;
+                    // ход установки: мелко справа от языка, целиком по наведению
+                    let st = if self.running.load(Ordering::Relaxed) && !self.busy { "Deadlock запущен: закройте игру перед установкой".to_string() } else { self.status.clone() };
+                    let free = egui::Rect::from_min_max(egui::pos2(row.right() + 16.0, row.top()), egui::pos2(rect.right() - 14.0, row.bottom()));
+                    if !st.is_empty() && free.width() > 80.0 {
+                        ui.scope_builder(egui::UiBuilder::new().max_rect(free).layout(Layout::left_to_right(Align::Center)), |ui| {
+                            ui.add(egui::Label::new(t(st.clone(), 11.0, MUT)).truncate()).on_hover_text(tr(&st));
+                        });
+                    }
                 });
                 ui.with_layout(Layout::right_to_left(Align::Min), |ui| {
                     ui.spacing_mut().item_spacing.x = 0.0;
@@ -632,8 +766,20 @@ impl Main {
                     }
                 });
             });
+            // оценка прироста FPS: рядом с названием, над строкой пути
+            let (a, l) = engine::estimate(&self.eng.pack, &self.cur_sel());
+            let box_ = egui::Rect::from_min_size(egui::pos2(rect.left() + 206.0, rect.top() + 18.0), Vec2::new(320.0, 38.0));
+            ui.scope_builder(egui::UiBuilder::new().max_rect(box_).layout(Layout::top_down(Align::Min)), |ui| {
+                ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Extend);
+                ui.spacing_mut().item_spacing = Vec2::new(10.0, 1.0);
+                ui.label(t("Оценка прироста FPS по данным сайта", 12.0, MUT));
+                ui.horizontal(|ui| {
+                    ui.label(tb(format!("{:+.1}% среднее", a * 100.0), 15.0, GOOD));
+                    ui.label(tb(format!("{:+.1}% 1% low", l * 100.0), 15.0, GOOD));
+                });
+            });
             // как в Deadlock Mod Manager: компактные плашки в одной строке с кнопками окна, слева от «—»
-            let strip = egui::Rect::from_min_max(egui::pos2(rect.left() + 330.0, rect.top()), egui::pos2(rect.right() - 138.0 - 14.0, rect.top() + 34.0));
+            let strip = egui::Rect::from_min_max(egui::pos2(rect.left() + 540.0, rect.top()), egui::pos2(rect.right() - 138.0 - 14.0, rect.top() + 34.0));
             let (busy, on) = (self.busy, self.game_on());
             let (p, pc) = self.pending();
             let ready = p.starts_with("Готово") && !busy && !on;
@@ -690,6 +836,15 @@ impl Main {
             }
             ui.add_space(2.0);
         }
+        // «Проверить»: слетело ли поставленное после обновления игры
+        let (r, resp) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 42.0), Sense::click());
+        if resp.hovered() {
+            ui.painter().rect_filled(r, CornerRadius::same(14), CARD2);
+        }
+        ui.painter().text(r.left_center() + Vec2::new(18.0, 0.0), egui::Align2::LEFT_CENTER, tr("⟳   Проверить моды"), font(16.0), if resp.hovered() { ACCT } else { MUT });
+        if resp.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text(tr("Проверяет, не слетели ли моды и настройки после обновления игры, и ставит их заново.")).clicked() {
+            self.check();
+        }
         // «Сбросить» под вкладками: при наведении предупреждение, при нажатии подтверждение
         let (r, resp) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 42.0), Sense::click());
         if resp.hovered() {
@@ -707,24 +862,11 @@ impl Main {
                 ask("Сбросить всё?", RESET_HINT, Act::Reset);
             }
         }
+        // логотип чуть выше нижнего края; оценка прироста FPS живёт в шапке
         ui.with_layout(Layout::bottom_up(Align::Center), |ui| {
-            // отступы и строки как в Python-версии (снизу вверх: логотип, прирост, подпись)
-            ui.spacing_mut().item_spacing.y = 0.0;
-            ui.add_space(12.0);
+            ui.add_space(44.0);
             if let Some(tx) = &self.tex.side_logo {
                 ui.add(egui::Image::new(tx).fit_to_exact_size(Vec2::splat(176.0)));
-            }
-            ui.add_space(16.0);
-            let (a, l) = engine::estimate(&self.eng.pack, &self.cur_sel());
-            ui.add_sized(Vec2::new(170.0, 20.0), egui::Label::new(tb(format!("{:+.1}% 1% low", l * 100.0), 16.0, GOOD)));
-            ui.add_sized(Vec2::new(170.0, 20.0), egui::Label::new(tb(format!("{:+.1}% среднее", a * 100.0), 16.0, GOOD)));
-            ui.add_space(10.0);
-            ui.add_sized(Vec2::new(170.0, 15.0), egui::Label::new(t("по данным сайта", 12.0, MUT)));
-            ui.add_sized(Vec2::new(170.0, 15.0), egui::Label::new(t("Оценка прироста FPS", 12.0, MUT)));
-            let st = if self.running.load(Ordering::Relaxed) && !self.busy { "Deadlock запущен: закройте игру перед установкой".to_string() } else { self.status.clone() };
-            if !st.is_empty() {
-                ui.add_space(6.0);
-                wrap(ui, st, 12.0, MUT);
             }
         });
     }
@@ -764,6 +906,8 @@ fn resize_edges(ctx: &egui::Context) {
 pub enum Act {
     Reset,
     Delete(Vec<String>),
+    Bench,
+    Mode(&'static str),
 }
 /// Окно внутри приложения: (заголовок, текст, действие; None — просто «Понятно»).
 static DLG: std::sync::Mutex<Option<(String, String, Option<Act>)>> = std::sync::Mutex::new(None);
@@ -817,6 +961,8 @@ impl Main {
         match run {
             Some(Act::Reset) => self.reset_all(),
             Some(Act::Delete(ids)) => crate::db::delete_items(self, &ids),
+            Some(Act::Bench) => self.bench(),
+            Some(Act::Mode(m)) => self.set("hud.mode", m),
             None => {}
         }
     }

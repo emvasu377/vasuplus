@@ -31,7 +31,7 @@ fn is_script(k: &str) -> bool {
 }
 
 /// Один блок LZ4 до конца входа или до первой неверной ссылки.
-fn lz4(src: &[u8]) -> Vec<u8> {
+pub fn lz4(src: &[u8]) -> Vec<u8> {
     let (mut out, mut p) = (Vec::new(), 0);
     let len = |p: &mut usize, mut n: usize| -> Option<usize> {
         if n == 15 {

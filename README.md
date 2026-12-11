@@ -12,7 +12,7 @@
 2. Запустите его. Ничего дополнительно ставить не нужно.
 3. Выберите папку, куда распаковать моды. Ярлык на рабочем столе появится сам. Там же отмечены мои моды (Better Builds, Deadlock PLUS, EMVASU outlines, VASU+ Hit Flash, Show Rank): снимите галочки с ненужных.
 4. Папку Deadlock программа найдёт сама, а если не найдёт, спросит.
-5. Сам запуск ничего в игру не ставит: закройте Deadlock, отметьте нужное и нажмите **Применить**. Моды включаются только вручную.
+5. Закройте Deadlock, отметьте нужное и нажмите **Применить**. Новые моды включаются только вручную; при запуске программа сама лишь возвращает уже поставленное, если его стёрло обновление игры. Когда выходит новая версия VASU+, справа сверху появляется картинка **UPDATE**: нажмите на неё, программа скачает новую версию и перезапустится.
 
 Если Windows покажет «Система Windows защитила ваш компьютер», нажмите **Подробнее → Выполнить в любом случае**. Так бывает с любой программой без платной цифровой подписи.
 
@@ -76,7 +76,7 @@ VASU+ is a Windows app that installs performance tweaks and mods for Deadlock.
 2. Run it. Nothing else needs to be installed.
 3. Choose a folder to unpack the mods into. A desktop shortcut is created for you. The same window has my mods ticked (Better Builds, Deadlock PLUS, EMVASU outlines, VASU+ Hit Flash, Show Rank): untick any you do not want.
 4. The app finds your Deadlock folder on its own and asks you if it can't.
-5. Close Deadlock, pick what you want, and press **Apply** («Применить»). The app creates the `addons` folder, updates `gameinfo.gi` (with a backup), and copies the mods.
+5. Close Deadlock, pick what you want, and press **Apply** («Применить»). The app creates the `addons` folder, updates `gameinfo.gi` (with a backup), and copies the mods. New mods are only switched on by you; on launch the app just puts back what you already installed if a game update wiped it. When a new VASU+ version is out, an **UPDATE** picture appears in the top right corner: click it and the app downloads the new version and restarts.
 
 If Windows shows "Windows protected your PC", click **More info → Run anyway**. This happens with any app that has no paid code signature.
 

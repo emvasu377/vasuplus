@@ -19,11 +19,26 @@ impl Main {
                     self.sw(ui, k);
                     ui.add_space(12.0);
                 }
-            } else if key.is_some_and(|k| !self.b(k)) {
-                ui.label(tb("Выключено", 12.0, MUT));
+            } else if let Some(k) = key {
+                let (text, color) = self.state_line(k);
+                ui.label(tb(text, 12.0, color));
             }
             f(self, ui, right);
         });
+    }
+    /// Что сейчас с пунктом: стоит он в игре или нет, и ждёт ли переключение «Применить».
+    fn state_line(&self, k: &str) -> (&'static str, Color32) {
+        let on = self.b(k);
+        let live = self.eng.state.get("applied").and_then(|a| a.get(k)).and_then(Value::as_bool).unwrap_or(false);
+        let fps = ["opt.", "fps.", "part.", "eng.", "fog.off", "phys."].iter().any(|p| k.starts_with(p));
+        match (on, live) {
+            (true, true) if fps => ("● Применено: даёт FPS", ACCT),
+            (true, true) => ("● Применено", ACCT),
+            (true, false) => ("◌ Включено, но ещё не в игре: нажмите «Применить»", WARN),
+            (false, true) => ("◌ Выключено, но ещё стоит в игре: нажмите «Применить»", WARN),
+            (false, false) if fps => ("○ Не применено: в игре как обычно, без прибавки FPS", MUT),
+            (false, false) => ("○ Не применено: в игре как обычно", MUT),
+        }
     }
     fn simple(&mut self, ui: &mut Ui, c: Card, key: &str) {
         self.card(ui, c, Some(key), |_, _, _| {});
@@ -126,11 +141,15 @@ pub fn tab_packs(m: &mut Main, ui: &mut Ui) {
             }
             ui.add_space(6.0);
             ui.add(egui::Label::new(tb(catalog::hud_mode_text(&m.s("hud.mode")), 13.0, ACCT)).wrap());
+            ui.add_space(8.0);
+            if btn(ui, if m.benching { "Идёт замер…" } else { "Проверить систему" }).clicked() && !m.benching {
+                m.ask_bench();
+            }
         }
     });
     for (k, _, title, desc, _) in catalog::HUD_FEATS {
         let key = format!("hud.{k}");
-        m.card(ui, Card::new(title, desc).indent(24.0), Some(&key), |m, ui, r| {
+        m.card(ui, Card::new(title, desc), Some(&key), |m, ui, r| {
             // выбор стиля только картинками: кнопки справа сужали карточку, и кадры шли столбиком
             if *k != "oldbars" || r {
                 return;
@@ -146,7 +165,7 @@ pub fn tab_packs(m: &mut Main, ui: &mut Ui) {
             }
         });
     }
-    m.card(ui, Card::new("Белая вспышка врага при попадании", "Модель врага вспыхивает белым от пуль, хедшотов и спирита. В самой игре такого нет: это даёт встроенный мод VASU+ Hit Flash. Включите его, чтобы вспышка появилась; выключите, чтобы убрать. В игру попадает после «Применить».").indent(24.0), None, |m, ui, r| {
+    m.card(ui, Card::new("Белая вспышка врага при попадании", "Модель врага вспыхивает белым от пуль, хедшотов и спирита. В самой игре такого нет: это даёт встроенный мод VASU+ Hit Flash. Включите его, чтобы вспышка появилась; выключите, чтобы убрать. В игру попадает после «Применить»."), None, |m, ui, r| {
         if !r {
             return;
         }
@@ -221,6 +240,8 @@ pub fn tab_packs(m: &mut Main, ui: &mut Ui) {
     let mut keys: Vec<String> = catalog::PGROUPS.iter().map(|g| format!("part.{}", g.0)).collect();
     keys.extend(["opt.lowdetailmap".into(), "opt.brighterlighting".into()]);
     m.master_btns(ui, &keys);
+    snow_card(m, ui);
+    m.simple(ui, Card::new("Убрать туман", "Градиентный, кубмап и объёмный туман не рисуются."), "fog.off");
     let cur = m.s("particles");
     let ch = arr(&pp, "choice").iter().find(|c| vs(c, "id") == cur).cloned();
     let popts: Vec<(String, String)> = arr(&pp, "choice").iter().map(|c| (vs(c, "id").to_string(), catalog::ptracer(vs(c, "id")).0.to_string())).collect();
@@ -238,15 +259,15 @@ pub fn tab_packs(m: &mut Main, ui: &mut Ui) {
         }
     });
     for (gid, title, text, _) in catalog::PGROUPS {
-        m.simple(ui, Card::new(title, text).indent(24.0), &format!("part.{gid}"));
+        m.simple(ui, Card::new(title, text), &format!("part.{gid}"));
     }
-    m.simple(ui, Card::new("Низкая детализация карты", "ВЫКЛЮЧЕНО по умолчанию: объекты теряют детали и становятся плоскими. 414 текстур и 676 материалов заменены лёгкими версиями: \
+    m.simple(ui, Card::new("Низкая детализация карты", "По умолчанию не применяется: объекты теряют детали и становятся плоскими. 414 текстур и 676 материалов заменены лёгкими версиями: \
 дорога без разметки, тёмные билборды, проще материалы. Меньшие текстуры занимают меньше видеопамяти и пропускной способности, простые материалы дешевле считать.\nАвтор: jcStani")
         .badges(Main::gain_badges(&find(opt, "lowdetailmap"), None)), "opt.lowdetailmap");
     m.simple(ui, Card::new("Не ухудшать текстуры", "Часть настроек движка из «World detail» урезает текстуры: бюджет видеопамяти под текстуры, фильтрацию (резкость под углом) \
-и разрешение декалей. Галочка включена: эти пять параметров не записываются, текстуры как в игре. Выключите, чтобы взять немного FPS ценой качества.").indent(24.0), "keep.tex");
+и разрешение декалей. Галочка включена: эти пять параметров не записываются, текстуры как в игре. Выключите, чтобы взять немного FPS ценой качества."), "keep.tex");
     m.simple(ui, Card::new("Оставить детали ковров", "Ковры и ковровые дорожки (в хидауте и на картах) не заменяются лёгкими версиями: сохраняют узор и рельеф, а не становятся плоскими. \
-Работает вместе с «Низкой детализацией карты»; цена мала, это несколько десятков текстур из 414.").indent(24.0), "keep.rugs");
+Работает вместе с «Низкой детализацией карты»; цена мала, это несколько десятков текстур из 414."), "keep.rugs");
     m.simple(ui, Card::new("Яркое освещение", "Светлее и площе: без виньетки, лишнего блума, свечения ламп и бури. Виньетка, локальная экспозиция и блум делают \
 полноэкранные проходы каждый кадр; перенастроенный тонмап сохраняет яркость, а уменьшенные облака воронки режут лишнюю прозрачность.\nАвтор: BreadRollius")
         .badges(Main::gain_badges(&find(opt, "brighterlighting"), None)), "opt.brighterlighting");
@@ -255,15 +276,15 @@ pub fn tab_packs(m: &mut Main, ui: &mut Ui) {
     let mut keys: Vec<String> = vec!["opt.ragdolls".into(), "phys.props".into(), "opt.ticklines".into()];
     keys.extend(catalog::HEROES.iter().map(|h| format!("cloth.{}", h.0)));
     m.master_btns(ui, &keys);
-    m.simple(ui, Card::new("Рэгдоллы выключены", "Герои и крипы не падают тряпичной куклой при смерти: клиент пропускает физику рэгдоллов.")
+    m.simple(ui, Card::new("Убрать рэгдоллы", "Герои и крипы не падают тряпичной куклой при смерти: клиент пропускает физику рэгдоллов.")
         .warn("Игроки в ультимейте Doorman иногда исчезают.").badges(Main::gain_badges(&find(opt, "ragdolls"), None)), "opt.ragdolls");
     m.simple(ui, Card::new("Ломающиеся предметы без обломков", "Бочки, ящики и прочее ломаются, но осколки не создаются (props_break_max_pieces_perframe = 0)."), "phys.props");
-    m.simple(ui, Card::new("Деления на полоске HP убраны", "Для своих полосок без делений. Обычно движок создаёт и раскладывает панель на каждый шаг здоровья, даже если деления скрыты стилем; \
+    m.simple(ui, Card::new("Убрать деления на полоске HP", "Для своих полосок без делений. Обычно движок создаёт и раскладывает панель на каждый шаг здоровья, даже если деления скрыты стилем; \
 шаг в миллион это отключает.").warn("Убирает деления и у обычных полосок.").badges(Main::gain_badges(&find(opt, "ticklines"), None)), "opt.ticklines");
     m.card(ui, Card::new("Симуляция ткани", "Плащи, юбки и платья убраны у героев, у которых они есть. Симуляция ткани считается каждый кадр; \
 простое отключение замораживает плащи в позе покоя, поэтому они вырезаются из моделей. Волосы, хвосты и ремни остаются неподвижными. Выберите героев ниже.\nАвтор: HoppCX")
         .warn("Несовместимо с модами, заменяющими модели героев.").badges(Main::gain_badges(&find(opt, "cloth"), None)), None, |_, _, _| {});
-    m.card(ui, Card::new("Ткань выключена у героев", "Малиновые: у этих героев ткани не будет. Серые: остаются как в игре.").indent(24.0), None, |m, ui, r| {
+    m.card(ui, Card::new("Убрать ткань у героев", "Малиновые: у этих героев ткани не будет. Серые: остаются как в игре."), None, |m, ui, r| {
         if r {
             return;
         }
@@ -282,6 +303,12 @@ pub fn tab_packs(m: &mut Main, ui: &mut Ui) {
         });
     });
     // --- полоска HP ---
+    heading(ui, "Прежние FPS-настройки", "Набор, который был в gameinfo.gi вручную. По умолчанию выключен: сильно меняет картинку. Включайте по одной группе и смотрите в игре.");
+    let keys: Vec<String> = catalog::FPS_GROUPS.iter().map(|g| format!("fps.{}", g.0)).collect();
+    m.master_btns(ui, &keys);
+    for (id, title, text) in catalog::FPS_GROUPS {
+        m.simple(ui, Card::new(title, text), &format!("fps.{id}"));
+    }
     heading(ui, "Полоска здоровья над героями", "Одна на выбор");
     m.seg_card(ui, Card::new("Какая полоска", "Стандартная: как в игре. Прямоугольная: ровная полоса здоровья без скосов (мой мод, pak14). \
 jcStani: лёгкие полоски без скриптов, синие у союзников, жёлтые у врагов, число HP над вражеской полоской; обновляются так же, как стандартные.")
@@ -305,7 +332,7 @@ fn cloth_tile(ui: &mut Ui, icon: i64, name: &str, on: &mut bool) -> bool {
     egui::Image::new(format!("file:///{}/heroes/{icon}.png", engine::lib())).paint_at(ui, img);
     let p = ui.painter();
     p.text(egui::pos2(r.left() + 50.0, r.center().y - 8.0), egui::Align2::LEFT_CENTER, name, bold(13.0), TXT);
-    p.text(egui::pos2(r.left() + 50.0, r.center().y + 9.0), egui::Align2::LEFT_CENTER, tr(if *on { "убрана" } else { "выключено" }), font(11.0), if *on { ACCT } else { MUT });
+    p.text(egui::pos2(r.left() + 50.0, r.center().y + 9.0), egui::Align2::LEFT_CENTER, tr(if *on { "убрана" } else { "как в игре" }), font(11.0), if *on { ACCT } else { MUT });
     let sw = egui::Rect::from_center_size(egui::pos2(r.right() - 30.0, r.center().y), Vec2::new(42.0, 22.0));
     p.rect_filled(sw, egui::CornerRadius::same(11), Color32::from_rgb(0x3d, 0x31, 0x38).lerp_to_gamma(ACC, k));
     p.circle_filled(egui::pos2(egui::lerp(sw.left() + 11.0..=sw.right() - 11.0, k), sw.center().y), 8.0, Color32::WHITE);
@@ -360,11 +387,11 @@ pub fn vin_cards(m: &mut Main, ui: &mut Ui) {
         if r { m.seg_key(ui, "vin", &[("off", "Выкл"), ("burden", "Burden"), ("old", "Старый")]) } else { m.shots(ui, "iz") }
     });
     m.card(ui, Card::new("Скин Виндикты", "Makiatto: новая внешность героя вместе с винтовкой Izanagi's Burden (оружие сделано внутри этой модели). \
-Стандартная: оригинальная Виндикта и её оружие из игры, звуки и прицел ниже остаются. Работает в режиме Burden; «Старый» всегда с Makiatto.").indent(28.0), None, |m, ui, r| {
+Стандартная: оригинальная Виндикта и её оружие из игры, звуки и прицел ниже остаются. Работает в режиме Burden; «Старый» всегда с Makiatto."), None, |m, ui, r| {
         if r { m.seg_key(ui, "vin.skin", &[("makiatto", "Makiatto"), ("std", "Стандартная")]) } else { m.shots(ui, "mk") }
     });
     m.card(ui, Card::new("Выстрелы", "Звук обычной стрельбы. Izanagi: выстрел винтовки Izanagi's Burden. M4A1-S: выстрел M4A1-S. Стандарт: оригинальный звук Виндикты из игры. \
-Любой из трёх можно прослушать кнопками ниже.").indent(28.0), None, |m, ui, r| {
+Любой из трёх можно прослушать кнопками ниже."), None, |m, ui, r| {
         if r {
             m.seg_key(ui, "vin.fire", &[("izanagi", "Izanagi"), ("m4a1s", "M4A1-S"), ("std", "Стандарт")]);
         } else {
@@ -372,18 +399,18 @@ pub fn vin_cards(m: &mut Main, ui: &mut Ui) {
         }
     });
     let rl = format!("{s}reload/vindicta_wpn_reload_start_01.vsnd_c");
-    m.card(ui, Card::new("Перезарядка Izanagi", "Звуки начала, середины и конца перезарядки винтовки Izanagi. Выключено: обычная перезарядка героя.").indent(28.0),
+    m.card(ui, Card::new("Перезарядка Izanagi", "Звуки начала, середины и конца перезарядки винтовки Izanagi. Выключено: обычная перезарядка героя."),
         Some("vin.reload"), |m, ui, r| if !r { m.listen(ui, &[("Izanagi", Some("vin_reload_izanagi.vpk"), rl.clone()), ("Стандарт", None, rl.clone())]) });
     let a = "sounds/abilities/hornet/";
     let (ult, sc) = (format!("{a}vindicta_assassinate_fire_01.vsnd_c"), format!("{a}vindicta_assassinate_scope_in.vsnd_c"));
-    m.card(ui, Card::new("Звуки ульты и прицеливания Izanagi", "Выстрел ультимейта, звук наведения и выхода из прицела. Выключено: оригинальные звуки Виндикты.").indent(28.0),
+    m.card(ui, Card::new("Звуки ульты и прицеливания Izanagi", "Выстрел ультимейта, звук наведения и выхода из прицела. Выключено: оригинальные звуки Виндикты."),
         Some("vin.ult"), |m, ui, r| if !r {
             m.listen(ui, &[("Выстрел ульты", Some("vin_ult_izanagi.vpk"), ult.clone()), ("Стандарт: выстрел", None, ult.clone()),
                 ("Наведение", Some("vin_ult_izanagi.vpk"), sc.clone()), ("Стандарт: наведение", None, sc.clone())]);
         });
     let scopes = [("cross", "Перекрестие"), ("dot", "Точка"), ("std", "Как в игре")];
     m.card(ui, Card::new("Прицел ульты", "Перекрестие: тонкое перекрестие с разрывом в центре и красный круг 0.7 от прежнего размера. Красная точка: точка из Burden. \
-Как в игре: оригинальный прицел Виндикты. Зелёный круг готовности остаётся во всех вариантах.").indent(28.0), None, |m, ui, r| {
+Как в игре: оригинальный прицел Виндикты. Зелёный круг готовности остаётся во всех вариантах."), None, |m, ui, r| {
         if r {
             m.seg_key(ui, "vin.scope", &scopes);
         } else if let Some(k) = m.preview(ui, &[("cross", "Перекрестие + круг"), ("dot", "Красная точка"), ("std", "Как в игре")], &m.s("vin.scope"), "scope_") {
@@ -392,7 +419,7 @@ pub fn vin_cards(m: &mut Main, ui: &mut Ui) {
     });
     m.card(ui, Card::new("Кратность прицела", "Пока вы целитесь, приложение сужает угол обзора до этого числа, и картинка приближается. Чем число МЕНЬШЕ, тем ближе цель: \
 1.15 очень близко, 1.35 мой вариант, 1.55 мягкое приближение. Как в игре: зум не меняется, остаётся ваш «Угол обзора». \
-Если ваш обычный угол уже меньше этого числа, зум не включается. Из-за этого сильнее растягивается картинка и стандартный прицел ульты: чем больше разница между «Углом обзора» и этим числом, тем сильнее растяжение.").indent(28.0), None, |m, ui, r| {
+Если ваш обычный угол уже меньше этого числа, зум не включается. Из-за этого сильнее растягивается картинка и стандартный прицел ульты: чем больше разница между «Углом обзора» и этим числом, тем сильнее растяжение."), None, |m, ui, r| {
         if r {
             m.number(ui, "vin.zoom", 1.0, 3.0, 0.05, false, &|v| format!("{v:.2}"));
             return;
@@ -412,6 +439,10 @@ pub fn vin_cards(m: &mut Main, ui: &mut Ui) {
             m.changed("vin.zoom");
         }
     });
+}
+
+pub fn snow_card(m: &mut Main, ui: &mut Ui) {
+    m.simple(ui, Card::new("Убрать снегопад", "Убирает только падающий снег: материал хлопьев получает нулевой размер. Снег на земле остаётся. После новой обновы игры снегопад может вернуться."), "snow.off");
 }
 
 pub fn hero_cards(m: &mut Main, ui: &mut Ui, hero: &str) {
@@ -440,7 +471,7 @@ pub fn theme_cards(m: &mut Main, ui: &mut Ui) {
         return;
     }
     for (key, label) in [("theme.abil", "Цвет способностей"), ("theme.stam", "Цвет стамины"), ("theme.ammo", "Цвет патронов"), ("theme.points", "Цвет прокачки способностей")] {
-        m.card(ui, Card::new(label, "").indent(28.0), None, |m, ui, r| if r {
+        m.card(ui, Card::new(label, ""), None, |m, ui, r| if r {
             let c = egui::Color32::from_hex(&m.s(key)).unwrap_or(egui::Color32::from_rgb(255, 158, 192));
             let mut rgb = [c.r(), c.g(), c.b()];
             if egui::color_picker::color_edit_button_srgb(ui, &mut rgb).changed() {
@@ -464,7 +495,7 @@ pub fn voice_cards(m: &mut Main, ui: &mut Ui) {
     });
     for (tm, ev, label) in engine::VOICE {
         let path = format!("sounds/timer_audio/{ev}_highest.vsnd_c");
-        m.card(ui, Card::new(label, "").indent(28.0), Some(&format!("voice.{tm}")), |m, ui, r| if !r { m.listen(ui, &[("Прослушать", Some("voice_audio.vpk"), path.clone())]) });
+        m.card(ui, Card::new(label, ""), Some(&format!("voice.{tm}")), |m, ui, r| if !r { m.listen(ui, &[("Прослушать", Some("voice_audio.vpk"), path.clone())]) });
     }
 }
 

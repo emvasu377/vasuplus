@@ -9,7 +9,7 @@ use std::path::Path;
 use std::sync::RwLock;
 
 pub type Sel = Map<String, Value>;
-type R<T> = Result<T, String>;
+pub type R<T> = Result<T, String>;
 
 pub const SITE: &str = "https://deadlockconfig.com";
 const TEMP: &str = ".mylock-part";
@@ -201,6 +201,9 @@ pub const SLOT_VOICE: i64 = 15;
 pub const HERO_MODS: &[(&str, i64, &str, &str)] = &[
     ("mod.haze", 16, "haze_model.vpk", "скин Хейзы"), ("mod.haze.voice", 17, "haze_voice.vpk", "голос Хейзы"),
     ("mod.venator", 18, "venator.vpk", "скин Венатора"), ("mod.violet", 19, "violet.vpk", "мод Виолет"),
+    // r_citadel_snow из gameinfo игра не принимает, поэтому материалы подменяются паком:
+    // снегопад с нулевым размером хлопьев, снег на дорогах — невидимым материалом самой игры
+    ("snow.off", 60, "nosnow.vpk", "без снегопада"), ("snow.ground", 61, "nosnowground.vpk", "без снега на дорогах"),
 ];
 
 /// настройки gameinfo для обводки; дальность (fade_range) игра из gameinfo не берёт, поэтому её здесь нет
@@ -351,11 +354,14 @@ pub fn off_sel() -> Sel {
 pub fn default_sel() -> Sel {
     let mut s: Sel = serde_json::from_value(json!({"hud": "hidden", "hud.mode": "min", "fov": 2.40, "fov.auto": false, "particles": "reduced", "theme": true,
         "hpbar": "rect", "vin": "burden", "vin.skin": "makiatto", "vin.fire": "izanagi", "vin.reload": true, "vin.ult": true, "vin.scope": "cross",
-        "vin.zoom": 1.35, "vin.zoom.std": false, "mod.haze": false, "mod.haze.voice": false, "mod.venator": false, "mod.violet": false,
+        "vin.zoom": 1.35, "vin.zoom.std": false, "mod.haze": false, "mod.haze.voice": false, "mod.venator": false, "mod.violet": false, "snow.off": false, "snow.ground": false, "fog.off": true,
         "voice": true, "voice.lead": 20, "gfx.scale": 100, "gfx.preset": "Минимум, но не плоско", "phys.props": true, "keep.rugs": true, "keep.tex": true, "view.dist": 7000, "dmg.size": 100, "dmg.still": false,
         "theme.abil": PINK_HEX, "theme.stam": PINK_HEX, "theme.ammo": PINK_HEX, "theme.points": PINK_HEX})).unwrap();
     for o in ["soundcap", "brighterlighting", "ragdolls", "ticklines"] {
         s.insert(format!("opt.{o}"), true.into());
+    }
+    for (id, ..) in catalog::FPS_GROUPS {
+        s.insert(format!("fps.{id}"), false.into());
     }
     s.insert("opt.lowdetailmap".into(), false.into()); // заменяет материалы лёгкими: объекты теряют детали
     let (on, bar, _) = catalog::hud_mode("min").unwrap();
@@ -380,6 +386,20 @@ pub fn default_sel() -> Sel {
     }
     derive(&mut s);
     s
+}
+
+/// Пункты, где второй идёт поверх первого: включённый только что выключает другой. Возвращает, что выключено.
+pub fn exclude(sel: &mut Sel, key: &str) -> Option<&'static str> {
+    let other = match key {
+        "opt.brighterlighting" => "fps.light",
+        "fps.light" => "opt.brighterlighting",
+        _ => return None,
+    };
+    if !b(sel, key) || !b(sel, other) {
+        return None;
+    }
+    sel.insert(other.into(), false.into());
+    Some(other)
 }
 
 /// Признаки, которые считаются из подробных выборов.
@@ -417,6 +437,27 @@ pub fn set_cvar(text: &str, name: &str, value: Option<&str>) -> String {
             format!("{}\t\t\"{name}\" \"{v}\"\n{}", &text[..eol], &text[eol..])
         }
     }
+}
+
+/// Новый gameinfo.gi от игры (без метки): дописываем путь addons и блок параметров из шаблона.
+/// Шаблон целиком не берём: он от старой версии игры и затёр бы то, что принесло обновление.
+fn rebase_gameinfo(stock: &str, template: &str) -> R<String> {
+    let bad = || "gameinfo.gi: игра сменила формат файла, не трогаю его".to_string();
+    let from = template.find(MARK).and_then(|i| template[..i].rfind('\n')).ok_or_else(bad)? + 1;
+    let to = from + template[from..].find("\n\t\t\"rate\"").ok_or_else(bad)? + 1;
+    let mut text = stock.to_string();
+    let at = Regex::new(r"(?m)^[ \t]*ConVars[ \t]*\n[ \t]*\{[^\n]*\n").unwrap().find(&text).ok_or_else(bad)?.end();
+    text.insert_str(at, &template[from..to]);
+    if !Regex::new(r"(?m)^[ \t]*Game[ \t]+citadel/addons[ \t]*$").unwrap().is_match(&text) {
+        let at = Regex::new(r"(?m)^[ \t]*Game[ \t]+citadel[ \t]*$").unwrap().find(&text).ok_or_else(bad)?.start();
+        text.insert_str(at, "\t\t\tMod\t\t\t\tcitadel\n\t\t\tWrite\t\t\t\tcitadel\n\t\t\tGame\t\t\t\tcitadel/addons\n");
+    }
+    Ok(text)
+}
+
+/// Туман выключен в паке CompLock, но строки лежат вне ConVars: перенос блока их не захватывает.
+fn fog(text: &str, off: bool) -> String {
+    Regex::new(r"(?m)^([ \t]*(?:NonTexturedGradientFog|CubemapFog|VolumetricFog)[ \t]+)[01]\b").unwrap().replace_all(text, if off { "${1}0" } else { "${1}1" }).into_owned()
 }
 
 fn by_id<'a>(list: &'a [Value], id: &str) -> Option<&'a Value> {
@@ -474,19 +515,22 @@ pub fn gameinfo_cvars(pack: &Value, sel: &Sel, custom: &[Value]) -> Vec<(String,
         set(&mut cv, c, if b(sel, "fov.auto") { None } else { Some(format!("{:.2}", f(sel, "fov"))) });
     }
     set(&mut cv, "props_break_max_pieces_perframe", if bd(sel, "phys.props", true) { Some("0".into()) } else { None });
+    for (gid, vals) in catalog::eng_groups(&lib()) {
+        let on = bd(sel, &format!("eng.{gid}"), true);
+        for (k, v) in vals {
+            set(&mut cv, k, if on { Some(v.clone()) } else { None });
+        }
+    }
+    // моды после групп движка: включённый мод сильнее общей настройки (Hit Flash и свечение крипов)
     let on: Vec<&Value> = custom.iter().filter(|e| mods::enabled(e)).collect();
     for e in custom {
         if let Some(m) = e.get("cvars").and_then(Value::as_object) {
             for k in m.keys() {
                 let v = on.iter().find_map(|x| x.get("cvars").and_then(|c| c.get(k)).and_then(Value::as_str)).map(String::from);
-                set(&mut cv, k, v);
+                if v.is_some() || !cv.iter().any(|x| x.0 == *k) {
+                    set(&mut cv, k, v);
+                }
             }
-        }
-    }
-    for (gid, vals) in catalog::eng_groups(&lib()) {
-        let on = bd(sel, &format!("eng.{gid}"), true);
-        for (k, v) in vals {
-            set(&mut cv, k, if on { Some(v.clone()) } else { None });
         }
     }
     if bd(sel, "eng.view", true) {
@@ -498,6 +542,15 @@ pub fn gameinfo_cvars(pack: &Value, sel: &Sel, custom: &[Value]) -> Vec<(String,
     if bd(sel, "keep.tex", true) {
         for k in TEX_CVARS {
             set(&mut cv, k, None);
+        }
+    }
+    // свои наборы последними: то, чем уже управляют паки и галочки выше, не перебивают
+    for (gid, vals) in catalog::fps_groups() {
+        let on = b(sel, &format!("fps.{gid}"));
+        for (k, v) in vals {
+            if !cv.iter().any(|x| x.0 == k) {
+                cv.push((k, on.then_some(v)));
+            }
         }
     }
     cv
@@ -649,11 +702,75 @@ fn ver_cmp() {
     assert!(ver("v0.2") > ver("0.1.9"));
 }
 
-/// Последний релиз на GitHub, если он новее этой версии: (версия, ссылка). Ошибки сети молча пропускаются.
-pub fn newer_release() -> Option<(String, String)> {
+/// Последний релиз на GitHub, если он новее этой версии: (версия, ссылка на VASU+.exe, размер). Ошибки сети молча пропускаются.
+pub fn newer_release() -> Option<(String, String, u64)> {
     let j: Value = serde_json::from_reader(http_get("https://api.github.com/repos/emvasu377/vasuplus/releases/latest", 10).ok()?.into_reader()).ok()?;
     let tag = j.get("tag_name")?.as_str()?;
-    (ver(tag) > ver(env!("CARGO_PKG_VERSION"))).then(|| (tag.trim_start_matches('v').to_string(), j.get("html_url").and_then(Value::as_str).unwrap_or("https://github.com/emvasu377/vasuplus/releases/latest").to_string()))
+    if ver(tag) <= ver(env!("CARGO_PKG_VERSION")) {
+        return None;
+    }
+    let a = j.get("assets")?.as_array()?.iter().find(|a| a.get("name").and_then(Value::as_str) == Some("VASU+.exe"))?;
+    Some((tag.trim_start_matches('v').to_string(), a.get("browser_download_url")?.as_str()?.to_string(), a.get("size")?.as_u64()?))
+}
+
+/// Качает новый exe рядом с собой, подменяет им себя и запускает его.
+pub fn self_update(url: &str, size: u64, prog: &mut dyn FnMut(u64, u64)) -> R<()> {
+    let exe = std::env::current_exe().map_err(|e| e.to_string())?;
+    let new = exe.with_extension("new");
+    let r = (|| {
+        let mut body = http_get(url, 3600)?.into_reader();
+        let mut out = fs::File::create(&new).map_err(|e| e.to_string())?;
+        let mut buf = vec![0u8; 1 << 20];
+        let mut done = 0u64;
+        loop {
+            let n = std::io::Read::read(&mut body, &mut buf).map_err(|e| e.to_string())?;
+            if n == 0 {
+                break;
+            }
+            std::io::Write::write_all(&mut out, &buf[..n]).map_err(|e| e.to_string())?;
+            done += n as u64;
+            prog(done, size);
+        }
+        drop(out);
+        swap_exe(&exe, &new, size)
+    })();
+    if r.is_err() {
+        let _ = fs::remove_file(&new);
+    }
+    r?;
+    std::process::Command::new(&exe).spawn().map(|_| ()).map_err(|e| e.to_string())
+}
+
+/// Работающий exe Windows даёт переименовать, но не удалить: старый уходит в .old и стирается при следующем запуске.
+fn swap_exe(exe: &Path, new: &Path, size: u64) -> R<()> {
+    let mut head = [0u8; 2];
+    let ok = fs::metadata(new).map(|m| m.len() == size).unwrap_or(false)
+        && fs::File::open(new).and_then(|mut f| std::io::Read::read_exact(&mut f, &mut head)).is_ok()
+        && &head == b"MZ";
+    if !ok {
+        return Err("файл обновления скачался не полностью".to_string());
+    }
+    let old = exe.with_extension("old");
+    let _ = fs::remove_file(&old);
+    fs::rename(exe, &old).map_err(|e| e.to_string())?;
+    fs::rename(new, exe).map_err(|e| {
+        let _ = fs::rename(&old, exe);
+        e.to_string()
+    })
+}
+
+#[test]
+fn exe_swap() {
+    let d = std::env::temp_dir().join(format!("vasu-swap-{}", std::process::id()));
+    fs::create_dir_all(&d).unwrap();
+    let (exe, new) = (d.join("a.exe"), d.join("a.new"));
+    fs::write(&exe, "MZold").unwrap();
+    fs::write(&new, "MZne").unwrap();
+    assert!(swap_exe(&exe, &new, 5).is_err());
+    assert_eq!(fs::read_to_string(&exe).unwrap(), "MZold");
+    swap_exe(&exe, &new, 4).unwrap();
+    assert_eq!(fs::read_to_string(&exe).unwrap(), "MZne");
+    fs::remove_dir_all(&d).unwrap();
 }
 
 fn http_get(url: &str, timeout: u64) -> R<ureq::Body> {
@@ -1203,7 +1320,7 @@ impl Engine {
                     continue;
                 };
                 let rec_crc = rec.as_ref().and_then(|r| r["crc"].as_u64());
-                if exists && rec.as_ref().is_some_and(|r| r["key"].as_str() == Some(key.as_str())) && rec_crc == Some(fcrc(&p)? as u64) {
+                if exists && rec.as_ref().is_some_and(|r| r["key"].as_str() == Some(key.as_str()) && r["stale"] != true) && rec_crc == Some(fcrc(&p)? as u64) {
                     log(format!("pak{slot:02} {label}: уже актуально"));
                     continue;
                 }
@@ -1234,6 +1351,21 @@ impl Engine {
                 changed += 1;
             }
         }
+        // после обновления игры старые макеты интерфейса роняют её при запуске
+        for (slot, rec) in owned.iter_mut() {
+            let p = self.slot_path(slot.parse().unwrap_or(0));
+            match self.fix_layouts(&p, true) {
+                Ok((0, 0)) => {}
+                Ok((added, removed)) => {
+                    rec["crc"] = fcrc(&p)?.into();
+                    // убранный макет — повод собрать пак заново в следующий раз
+                    rec["stale"] = (removed > 0).into();
+                    changed += 1;
+                    log(format!("pak{slot:0>2}: под новую версию игры добавлено элементов: {added}, убрано макетов: {removed}"));
+                }
+                Err(e) => log(format!("pak{slot:0>2}: макеты не проверены: {e}")),
+            }
+        }
         self.state["owned"] = Value::Object(owned);
         self.apply_gameinfo(sel, log)?;
         self.apply_video(sel, log)?;
@@ -1245,18 +1377,63 @@ impl Engine {
         Ok(())
     }
 
-    fn apply_gameinfo(&self, sel: &Sel, log: Log) -> R<()> {
+    /// Подгоняет макеты пака под игру; без `write` только считает. (добавлено панелей, убрано макетов)
+    fn fix_layouts(&self, pak: &str, write: bool) -> R<(usize, usize)> {
+        if !Path::new(pak).is_file() {
+            return Ok((0, 0));
+        }
+        let mine: Vec<String> = vpk::names(pak)?.into_iter().filter(|n| n.ends_with(".vxml_c")).collect();
+        if mine.is_empty() {
+            return Ok((0, 0));
+        }
+        let game = vpk::read_game(&format!("{}/pak01_dir.vpk", self.citadel), &mine.iter().map(String::as_str).collect::<Vec<_>>())?;
+        let mut files = vpk::read(pak)?;
+        let result = crate::layouts::fix(&mut files, &game);
+        if write && result != (0, 0) {
+            vpk::write(pak, &files)?;
+        }
+        Ok(result)
+    }
+
+    /// Есть поставленный пак, который уронит обновившуюся игру.
+    pub fn outdated_layouts(&self) -> bool {
+        self.owned().keys().any(|s| self.fix_layouts(&self.slot_path(s.parse().unwrap_or(0)), false).is_ok_and(|r| r != (0, 0)))
+    }
+
+    /// Кнопка «Проверить»: слетело всё или gameinfo.gi расходится с тем, что применяли.
+    pub fn drifted(&self) -> bool {
+        if self.wiped() || self.outdated_layouts() {
+            return true;
+        }
+        let Some(Value::Object(mut sel)) = self.state.get("applied").cloned() else { return false };
+        derive(&mut sel);
+        self.next_gameinfo(&sel).is_ok_and(|(cur, new, _)| cur != new)
+    }
+
+    /// (что лежит сейчас, что должно лежать, файл чистый от игры)
+    fn next_gameinfo(&self, sel: &Sel) -> R<(String, String, bool)> {
         let cur = fs::read_to_string(&self.gi).map_err(|e| e.to_string())?;
-        let text = if cur.contains(MARK) { cur.clone() } else { fs::read_to_string(format!("{}/gameinfo_template.gi", lib())).map_err(|e| e.to_string())? };
-        let nl = if text.contains("\r\n") { "\r\n" } else { "\n" };
-        let mut text = text.replace("\r\n", "\n");
+        let fresh = !cur.contains(MARK);
+        let nl = if cur.contains("\r\n") { "\r\n" } else { "\n" };
+        let mut text = cur.replace("\r\n", "\n");
+        if fresh {
+            let template = fs::read_to_string(format!("{}/gameinfo_template.gi", lib())).map_err(|e| e.to_string())?;
+            text = rebase_gameinfo(&text, &template.replace("\r\n", "\n"))?;
+        }
+        text = fog(&text, bd(sel, "fog.off", true));
         for (k, v) in gameinfo_cvars(&self.pack, sel, self.items()) {
             text = set_cvar(&text, &k, v.as_deref());
         }
         let text = text.replace('\n', nl);
+        Ok((cur, text, fresh))
+    }
+
+    fn apply_gameinfo(&self, sel: &Sel, log: Log) -> R<()> {
+        let (cur, text, fresh) = self.next_gameinfo(sel)?;
         if text != cur {
             let bk = format!("{}.mylock-bak", self.gi);
-            if !Path::new(&bk).is_file() {
+            // файл без метки — чистый от игры (первый запуск или обновление): он и есть новая копия
+            if fresh || !Path::new(&bk).is_file() {
                 fs::copy(&self.gi, &bk).map_err(|e| e.to_string())?;
             }
             fs::write(&self.gi, text).map_err(|e| e.to_string())?;
@@ -1301,6 +1478,14 @@ impl Engine {
             }
         }
         Ok(())
+    }
+
+    /// Обновление игры стёрло поставленное: в gameinfo.gi нет нашей метки или пропал пак.
+    /// После «Сбросить» поставленных паков нет, значит и чинить нечего.
+    pub fn wiped(&self) -> bool {
+        let owned = self.owned();
+        !owned.is_empty()
+            && fs::read_to_string(&self.gi).is_ok_and(|t| !t.contains(MARK) || owned.keys().any(|s| !Path::new(&self.slot_path(s.parse().unwrap_or(0))).is_file()))
     }
 
     pub fn remove_all(&mut self, log: Log) -> R<()> {
@@ -1931,6 +2116,64 @@ mod t {
             assert_eq!(t[..4], crc32fast::hash(&t[6..]).to_le_bytes());
             assert!(!t[6..40].starts_with(b"panorama/") && t.ends_with(b"}\n"));
         }
+    }
+    #[test]
+    fn rebase() {
+        let template = "ConVars\n\t{\n\t\t// CompLock Pack Builder\n\t\t\"a\" \"1\"\n\t\t\"rate\"\n\t}\n";
+        let stock = "SearchPaths\n\t{\n\t\t\tGame\tcitadel_*LANGUAGE*\n\t\t\tGame\t\t\tcitadel\n\t}\nConVars\n\t{\n\t\t\"new\" \"1\"\n\t}\n";
+        let t = rebase_gameinfo(stock, template).unwrap();
+        assert!(t.contains("citadel/addons\n\t\t\tGame\t\t\tcitadel\n") && t.contains("\"new\" \"1\""));
+        assert!(t.contains("// CompLock Pack Builder\n\t\t\"a\" \"1\"\n") && !t.contains("\"rate\"\n\t\t\"new\""));
+        assert!(rebase_gameinfo("nothing", template).is_err());
+    }
+    #[test]
+    fn wiped() {
+        let d = std::env::temp_dir().join(format!("vasu-wiped-{}", std::process::id()));
+        fs::create_dir_all(&d).unwrap();
+        let d = slash(&d);
+        let gi = format!("{d}/gameinfo.gi");
+        let mut e = Engine { state: json!({}), pack: Value::Null, game: None, steam: None, citadel: d.clone(), addons: d.clone(), gi: gi.clone(), store_dir: d.clone() };
+        fs::write(&gi, "stock").unwrap();
+        assert!(!e.wiped(), "ничего не ставили");
+        e.state["owned"] = json!({"1": {}});
+        fs::write(e.slot_path(1), "x").unwrap();
+        assert!(e.wiped(), "обновление заменило gameinfo.gi");
+        fs::write(&gi, MARK).unwrap();
+        assert!(!e.wiped());
+        fs::remove_file(e.slot_path(1)).unwrap();
+        assert!(e.wiped(), "пропал пак");
+        fs::remove_dir_all(&d).unwrap();
+    }
+    /// пересборка на настоящем файле без записи в игру: VASU_APP, MYLOCK_DATA, VASU_TEST_GAME, VASU_TEST_OUT
+    #[test]
+    #[ignore]
+    fn gameinfo_live() {
+        init_paths();
+        let var = |k: &str| std::env::var(k).unwrap();
+        let read = |p: String| -> Value { serde_json::from_str(&fs::read_to_string(p).unwrap()).unwrap() };
+        let state = read(format!("{}/mylock.json", data()));
+        let pack = read(format!("{}/pack-data.json", data()));
+        let mut sel: Sel = state["applied"].as_object().unwrap().clone();
+        derive(&mut sel);
+        let stock = fs::read_to_string(var("VASU_TEST_GAME")).unwrap().replace("\r\n", "\n");
+        let template = fs::read_to_string(format!("{}/gameinfo_template.gi", lib())).unwrap().replace("\r\n", "\n");
+        let mut text = rebase_gameinfo(&stock, &template).unwrap();
+        for (k, v) in gameinfo_cvars(&pack, &sel, state["custom"].as_array().unwrap()) {
+            text = set_cvar(&text, &k, v.as_deref());
+        }
+        fs::write(var("VASU_TEST_OUT"), text.replace('\n', "\r\n")).unwrap();
+    }
+    #[test]
+    fn fog_lines() {
+        assert_eq!(fog("\t\tCubemapFog 1\n\t\tVolumetricFog\t1\n\t\tFogCachedShadowTileSizeTools 128", true), "\t\tCubemapFog 0\n\t\tVolumetricFog\t0\n\t\tFogCachedShadowTileSizeTools 128");
+        assert_eq!(fog("CubemapFog 0", false), "CubemapFog 1");
+        assert!(catalog::fps_groups().len() == catalog::FPS_GROUPS.len());
+        let mut s = Sel::new();
+        s.insert("opt.brighterlighting".into(), true.into());
+        s.insert("fps.light".into(), true.into());
+        assert_eq!(exclude(&mut s, "fps.light"), Some("opt.brighterlighting"));
+        assert!(!b(&s, "opt.brighterlighting") && b(&s, "fps.light"));
+        assert_eq!(exclude(&mut s, "fps.light"), None);
     }
     #[test]
     fn colors() {

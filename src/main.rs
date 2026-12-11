@@ -1,11 +1,13 @@
 #![cfg_attr(not(test), windows_subsystem = "windows")]
 mod app;
 mod audio;
+mod bench;
 mod browse;
 mod catalog;
 mod db;
 mod engine;
 mod i18n;
+mod layouts;
 mod mods;
 mod ru;
 mod tabs;
@@ -154,7 +156,7 @@ impl eframe::App for App {
             let fin = s.done.lock().unwrap().take();
             match fin {
                 Some(Ok(())) => {
-                    ctx.send_viewport_cmd(egui::ViewportCommand::InnerSize(egui::vec2(1100.0, 780.0)));
+                    ctx.send_viewport_cmd(egui::ViewportCommand::InnerSize(egui::Vec2::from(WIN)));
                     ctx.send_viewport_cmd(egui::ViewportCommand::Decorations(false));
                     ctx.send_viewport_cmd(egui::ViewportCommand::Resizable(true));
                     ctx.send_viewport_cmd(egui::ViewportCommand::MinInnerSize(egui::vec2(980.0, 640.0)));
@@ -179,7 +181,14 @@ impl eframe::App for App {
     }
 }
 
+/// Размер главного окна при открытии (и после экрана распаковки).
+const WIN: [f32; 2] = [1326.0, 823.0];
+
 fn main() -> eframe::Result {
+    // остаток прошлого самообновления
+    if let Ok(e) = std::env::current_exe() {
+        let _ = std::fs::remove_file(e.with_extension("old"));
+    }
     engine::init_paths();
     i18n::init();
     let (embedded, pointer, home) = engine::with(|p| (p.embedded, p.pointer.clone(), p.home.clone()));
@@ -194,7 +203,7 @@ fn main() -> eframe::Result {
         egui::IconData { width: i.width(), height: i.height(), rgba: i.into_raw() }
     });
     let mut vp = egui::ViewportBuilder::default().with_title(concat!("VASU+ ", env!("CARGO_PKG_VERSION"))).with_active(true);
-    vp = if setup.is_some() { vp.with_inner_size([600.0, 720.0]).with_min_inner_size([520.0, 400.0]) } else { vp.with_inner_size([1100.0, 780.0]).with_min_inner_size([980.0, 640.0]).with_decorations(false) };
+    vp = if setup.is_some() { vp.with_inner_size([600.0, 720.0]).with_min_inner_size([520.0, 400.0]) } else { vp.with_inner_size(WIN).with_min_inner_size([980.0, 640.0]).with_decorations(false) };
     if let Some(i) = icon {
         vp = vp.with_icon(i);
     }

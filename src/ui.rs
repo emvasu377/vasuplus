@@ -209,16 +209,11 @@ pub struct Card<'a> {
     pub text: &'a str,
     pub warn: &'a str,
     pub badges: Vec<(String, &'static str)>,
-    pub indent: f32,
 }
 
 impl<'a> Card<'a> {
     pub fn new(title: &'a str, text: &'a str) -> Self {
-        Card { title, text, warn: "", badges: vec![], indent: 0.0 }
-    }
-    pub fn indent(mut self, i: f32) -> Self {
-        self.indent = i;
-        self
+        Card { title, text, warn: "", badges: vec![] }
     }
     pub fn warn(mut self, w: &'a str) -> Self {
         self.warn = w;
@@ -232,7 +227,6 @@ impl<'a> Card<'a> {
     pub fn show(self, ui: &mut Ui, mut f: impl FnMut(&mut Ui, bool)) {
         ui.add_space(4.0);
         ui.horizontal(|ui| {
-            ui.add_space(self.indent);
             Frame::new().fill(CARD).corner_radius(CornerRadius::same(14)).inner_margin(Margin::symmetric(14, 10)).show(ui, |ui| {
                 ui.set_width(ui.available_width());
                 ui.vertical(|ui| {

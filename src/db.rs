@@ -561,7 +561,7 @@ pub fn page_view(m: &mut Main, ui: &mut Ui) {
     }
     ui.add_space(8.0);
             egui::ScrollArea::vertical().id_salt(rid).auto_shrink([false, false]).show(ui, |ui| {
-                ui.set_width(ui.available_width() - 10.0);
+                ui.set_width(ui.available_width() - 20.0);
                 let title = info.as_ref().and_then(|r| r.as_ref().ok()).and_then(|v| v["_sName"].as_str()).unwrap_or(&name);
                 ui.add(egui::Label::new(tb(title, 24.0, TXT)).wrap());
                 let mine: Vec<Value> = m.eng.items().iter().filter(|e| mods::s(e, "gb") == key).cloned().collect();
@@ -931,7 +931,7 @@ pub fn my_tiles(m: &mut Main, ui: &mut Ui, emv: bool) {
         }
     }
     heading(ui, "Моды", "Нажмите на плитку: откроется мод с описанием и настройками. Тумблер на плитке включает мод сразу.");
-    let own: &[&str] = if emv { &["vin", "haze", "venator", "violet", "theme", "voice"] } else { &[] };
+    let own: &[&str] = if emv { &["vin", "haze", "venator", "violet", "theme", "voice"] } else { &["snow"] };
     let mut entries: Vec<Entry> = own.iter().map(|k| Entry::Own(k)).collect();
     let skip = engine::skipped();
     let mut add: Option<&str> = None;
@@ -969,6 +969,7 @@ pub fn my_tiles(m: &mut Main, ui: &mut Ui, emv: bool) {
                         "haze" => ("Хейза", "Скин и озвучка Kafka (Honkai Star Rail).", "Скин + звук", m.b("mod.haze") || m.b("mod.haze.voice"), Some(format!("{lib}/modimg/hz_0.jpg"))),
                         "venator" => ("Венатор", "Скин Viscount Quinn, Vampire Venator.", "Скин", m.b("mod.venator"), Some(format!("{lib}/modimg/vn_0.jpg"))),
                         "violet" => ("Виолет", "Tiger Slide Brush: тигр вместо кисти в скольжении.", "Скин", m.b("mod.violet"), Some(format!("{lib}/modimg/vt_0.jpg"))),
+                        "snow" => ("No Snowfall", "Убирает падающий снег. Снег на земле остаётся.", "Эффект", m.b("snow.off"), Some(format!("{lib}/modimg/sn_0.jpg"))),
                         "theme" => ("Custom HUD colors", "Свои цвета патронов, дуг стамины и кругов способностей. По умолчанию мягкие розовые.", "HUD", m.b("theme"), Some(format!("{lib}/modimg/theme_1.png"))),
                         _ => ("Голосовые напоминания", "Голос заранее говорит, что скоро появится на карте. Озвучка Deadlock for Dummies.", "Звук", m.b("voice"), None),
                     };
@@ -1066,6 +1067,7 @@ pub fn my_tiles(m: &mut Main, ui: &mut Ui, emv: bool) {
                 }
                 "own:venator" => m.set("mod.venator", v),
                 "own:violet" => m.set("mod.violet", v),
+                "own:snow" => m.set("snow.off", v),
                 _ => m.set("voice", v),
             }
             m.apply_builtin();
@@ -1174,7 +1176,7 @@ pub fn detail_view(m: &mut Main, ui: &mut Ui) {
     };
     if key.starts_with("own:") {
         builtin = true;
-        title = match &key[4..] { "vin" => "Виндикта", "theme" => "Custom HUD colors", "haze" => "Хейза", "venator" => "Венатор", "violet" => "Виолет", _ => "Голосовые напоминания" }.into();
+        title = match &key[4..] { "vin" => "Виндикта", "theme" => "Custom HUD colors", "haze" => "Хейза", "venator" => "Венатор", "violet" => "Виолет", "snow" => "No Snowfall", _ => "Голосовые напоминания" }.into();
     } else if let Some(f) = items.first() {
         title = if key.starts_with("grp:") { group_title(&items) } else { mods::s(f, "name").to_string() };
     } else {
@@ -1195,11 +1197,12 @@ pub fn detail_view(m: &mut Main, ui: &mut Ui) {
     });
     ui.add_space(8.0);
             egui::ScrollArea::vertical().id_salt(&key).auto_shrink([false, false]).show(ui, |ui| {
-                ui.set_width(ui.available_width() - 10.0);
+                ui.set_width(ui.available_width() - 20.0);
                 if builtin {
                     match &key[4..] {
                         "vin" => crate::tabs::vin_cards(m, ui),
                         "theme" => crate::tabs::theme_cards(m, ui),
+                        "snow" => crate::tabs::snow_card(m, ui),
                         h @ ("haze" | "venator" | "violet") => crate::tabs::hero_cards(m, ui, h),
                         _ => crate::tabs::voice_cards(m, ui),
                     }
