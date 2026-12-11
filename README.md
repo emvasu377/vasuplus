@@ -8,7 +8,7 @@
 
 ## [⬇ СКАЧАТЬ VASU+.exe](https://github.com/emvasu377/vasuplus/releases/latest/download/VASU%2B.exe)
 
-1. Скачайте файл по ссылке выше (около 280 МБ).
+1. Скачайте файл по ссылке выше (около 290 МБ).
 2. Запустите его. Ничего дополнительно ставить не нужно.
 3. Выберите папку, куда распаковать моды. Ярлык на рабочем столе появится сам. Там же отмечены мои моды (Better Builds, Deadlock PLUS, EMVASU outlines, VASU+ Hit Flash, Show Rank): снимите галочки с ненужных.
 4. Папку Deadlock программа найдёт сама, а если не найдёт, спросит.
@@ -22,7 +22,9 @@
 
 - **Оптимизация.** Настройки взяты из паков CompLock (deadlockconfig.com): HUD++, исправления движка, урезанные эффекты и физика, угол обзора. Прирост FPS оценивается по данным того же сайта.
 - **EMVASU mods.** Набор VASU+: скин, звуки и прицел Виндикты, скины Хейзы, Венатора и Виолет, Custom HUD colors, голосовые напоминания, EMVASU outlines, VASU+ Hit Flash, Better Builds, Deadlock PLUS, Show Rank.
-- **Мои моды.** Всё, что вы скачали или добавили сами. Удалить мод можно корзиной на карточке.
+- **Мои моды.** Всё, что вы скачали или добавили сами. Удалить мод можно корзиной на карточке. Моды из папки игры появляются здесь сами, а моды из Deadlock Mod Manager переносятся одной кнопкой; если им нужен фикс, программа об этом скажет.
+- **3D-просмотр.** Если мод меняет модель персонажа, кнопка «3D-модель» покажет её до установки. Перекраску программа отличает от новой модели.
+- **Меню прямо в игре (ESC).** Вкладки VASU+: HUD, миникарта (упрощённая или обычная), прицел, урон, угол обзора, цвета и «Тайминги» с голосовыми напоминаниями на 2:00, 3:00, 5:00 и 8:00.
 - **Моды.** Каталог GameBanana: мод ставится в одно нажатие. Свои моды в формате `.vpk`, `.zip`, `.rar` или `.7z`: части мода включаются по отдельности, конфликты файлов программа разводит сама.
 - **Урон.** Вид и размер цифр урона, показ без анимации.
 - **Графика.** Правка `video.txt` и готовые наборы настроек.
@@ -32,13 +34,17 @@
 
 ## Скриншоты
 
+**EMVASU mods**
+
+![EMVASU mods](docs/screens/ru/9-emvasu.png)
+
 **Оптимизация**
 
 ![Оптимизация](docs/screens/ru/1-optimization.png)
 
 **Полоски каста**
 
-![Полоски каста](docs/screens/ru/2-cast-bars.webp)
+![Полоски каста](docs/screens/ru/2-cast-bars.png)
 
 **Угол обзора и исправления движка**
 
@@ -54,7 +60,7 @@
 
 **Каталог модов**
 
-![Каталог модов](docs/screens/ru/6-mods.webp)
+![Каталог модов](docs/screens/ru/6-mods.png)
 
 **Графика**
 
@@ -72,7 +78,7 @@ VASU+ is a Windows app that installs performance tweaks and mods for Deadlock.
 
 ### [⬇ DOWNLOAD VASU+.exe](https://github.com/emvasu377/vasuplus/releases/latest/download/VASU%2B.exe)
 
-1. Download the file above (about 280 MB).
+1. Download the file above (about 290 MB).
 2. Run it. Nothing else needs to be installed.
 3. Choose a folder to unpack the mods into. A desktop shortcut is created for you. The same window has my mods ticked (Better Builds, Deadlock PLUS, EMVASU outlines, VASU+ Hit Flash, Show Rank): untick any you do not want.
 4. The app finds your Deadlock folder on its own and asks you if it can't.
@@ -84,7 +90,9 @@ If Windows shows "Windows protected your PC", click **More info → Run anyway**
 
 - **Optimization.** Settings from the CompLock packs (deadlockconfig.com): the HUD++ interface, engine fixes, reduced effects and physics, field of view. FPS gain estimates come from the same site.
 - **EMVASU mods.** The VASU+ set: Vindicta skin, sounds and crosshair, Haze, Venator and Violet skins, Custom HUD colors, voice reminders, EMVASU outlines, VASU+ Hit Flash, Better Builds, Deadlock PLUS, Show Rank.
-- **My mods.** Everything you downloaded or added. The bin button on a card deletes a mod.
+- **My mods.** Everything you downloaded or added. The bin button on a card deletes a mod. Mods already in the game folder show up here on their own, mods from Deadlock Mod Manager move over with one button, and the app tells you if they need a fix.
+- **3D preview.** If a mod changes a hero model, the «3D-модель» button shows it before you install it. A recolor is told apart from a new model.
+- **In-game menu (ESC).** VASU+ tabs: HUD, minimap (simplified or original), crosshair, damage, field of view, colors and Timings with voice reminders at 2:00, 3:00, 5:00 and 8:00.
 - **Mods.** GameBanana catalog with one-click install. You can also add your own `.vpk`, `.zip`, `.rar` or `.7z` mods: parts of a mod can be toggled separately and file conflicts are fixed automatically.
 - **Damage.** Look and size of damage numbers, with or without animation.
 - **Graphics.** Edits `video.txt` and offers ready presets.
@@ -94,13 +102,17 @@ The exe includes these mods by other authors, unchanged, under CC BY-NC-ND 4.0: 
 
 ### Screenshots
 
+**EMVASU mods**
+
+![EMVASU mods](docs/screens/en/9-emvasu.png)
+
 **Optimization**
 
 ![Optimization](docs/screens/en/1-optimization.png)
 
 **Cast bars**
 
-![Cast bars](docs/screens/en/2-cast-bars.webp)
+![Cast bars](docs/screens/en/2-cast-bars.png)
 
 **Field of view and engine fixes**
 
