@@ -24,7 +24,7 @@
 - **EMVASU mods.** Набор VASU+: скин, звуки и прицел Виндикты, скины Хейзы, Венатора и Виолет, Custom HUD colors, голосовые напоминания, EMVASU outlines, VASU+ Hit Flash, Better Builds, Deadlock PLUS, Show Rank.
 - **Мои моды.** Всё, что вы скачали или добавили сами. Удалить мод можно корзиной на карточке. Моды из папки игры появляются здесь сами, а моды из Deadlock Mod Manager переносятся одной кнопкой; если им нужен фикс, программа об этом скажет.
 - **3D-просмотр.** Если мод меняет модель персонажа, кнопка «3D-модель» покажет её до установки. Перекраску программа отличает от новой модели.
-- **Меню прямо в игре (ESC).** Вкладки VASU+: HUD, миникарта (упрощённая или обычная), прицел, урон, угол обзора, цвета и «Тайминги» с голосовыми напоминаниями на 2:00, 3:00, 5:00 и 8:00.
+- **Меню прямо в игре (ESC).** Вкладки VASU+: HUD, миникарта (упрощённая или обычная), прицел, урон, угол обзора, цвета (в том числе своей полоски здоровья) и «Тайминги» с голосовыми напоминаниями на 2:00, 3:00, 5:00 и 8:00.
 - **Моды.** Каталог GameBanana: мод ставится в одно нажатие. Свои моды в формате `.vpk`, `.zip`, `.rar` или `.7z`: части мода включаются по отдельности, конфликты файлов программа разводит сама.
 - **Урон.** Вид и размер цифр урона, показ без анимации.
 - **Графика.** Правка `video.txt` и готовые наборы настроек.
@@ -92,7 +92,7 @@ If Windows shows "Windows protected your PC", click **More info → Run anyway**
 - **EMVASU mods.** The VASU+ set: Vindicta skin, sounds and crosshair, Haze, Venator and Violet skins, Custom HUD colors, voice reminders, EMVASU outlines, VASU+ Hit Flash, Better Builds, Deadlock PLUS, Show Rank.
 - **My mods.** Everything you downloaded or added. The bin button on a card deletes a mod. Mods already in the game folder show up here on their own, mods from Deadlock Mod Manager move over with one button, and the app tells you if they need a fix.
 - **3D preview.** If a mod changes a hero model, the «3D-модель» button shows it before you install it. A recolor is told apart from a new model.
-- **In-game menu (ESC).** VASU+ tabs: HUD, minimap (simplified or original), crosshair, damage, field of view, colors and Timings with voice reminders at 2:00, 3:00, 5:00 and 8:00.
+- **In-game menu (ESC).** VASU+ tabs: HUD, minimap (simplified or original), crosshair, damage, field of view, colors (your health bar too) and Timings with voice reminders at 2:00, 3:00, 5:00 and 8:00.
 - **Mods.** GameBanana catalog with one-click install. You can also add your own `.vpk`, `.zip`, `.rar` or `.7z` mods: parts of a mod can be toggled separately and file conflicts are fixed automatically.
 - **Damage.** Look and size of damage numbers, with or without animation.
 - **Graphics.** Edits `video.txt` and offers ready presets.
