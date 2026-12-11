@@ -104,12 +104,18 @@ pub fn shot(kind: &str, rid: i64, dst: &str) -> R<()> {
 }
 
 /// Файлы мода: [(имя, размер, ссылка)].
-pub fn files(kind: &str, rid: i64) -> R<Vec<(String, u64, String)>> {
-    let p = api(&format!("{kind}/{rid}/ProfilePage"), &[])?;
-    Ok(p["_aFiles"].as_array().map(|a| a.iter().map(|f| (f["_sFile"].as_str().unwrap_or("").to_string(), f["_nFilesize"].as_u64().unwrap_or(0),
-        f["_sDownloadUrl"].as_str().unwrap_or("").to_string())).collect()).unwrap_or_default())
+/// Файл мода: имя, размер, ссылка, подпись автора, дата загрузки.
+pub type ModFile = (String, u64, String, String, i64);
+
+pub fn mod_file(f: &Value) -> ModFile {
+    let s = |k: &str| f[k].as_str().unwrap_or("").to_string();
+    (s("_sFile"), f["_nFilesize"].as_u64().unwrap_or(0), s("_sDownloadUrl"), s("_sDescription"), f["_tsDateAdded"].as_i64().unwrap_or(0))
 }
 
+pub fn files(kind: &str, rid: i64) -> R<Vec<ModFile>> {
+    let p = api(&format!("{kind}/{rid}/ProfilePage"), &[])?;
+    Ok(p["_aFiles"].as_array().map(|a| a.iter().map(mod_file).collect()).unwrap_or_default())
+}
 pub fn download(url: &str, dst: &str, prog: &mut dyn FnMut(u64, u64)) -> R<()> {
     fs::write(dst, http_bytes(url, 600, prog)?).map_err(|e| e.to_string())
 }
@@ -141,6 +147,8 @@ pub fn plain(html: &str) -> String {
     let s = re(r"(?i)<li[^>]*>").replace_all(&s, "\n• ");
     let s = re(r"(?i)<h[1-6][^>]*>").replace_all(&s, "\n\n# ");
     let s = re(r"(?i)<(br|/p|/div|/h[1-6]|/ul|/ol|/tr)[^>]*>").replace_all(&s, "\n");
+    // картинки из описания остаются на своём месте отдельной строкой «! адрес»
+    let s = re(r#"(?i)<img\b[^>]*?\bsrc="(https://[^"\s]+)"[^>]*>"#).replace_all(&s, "\n! $1\n");
     let s = re(r"<[^>]*>").replace_all(&s, "");
     let s = s.replace("&nbsp;", " ").replace("&lt;", "<").replace("&gt;", ">").replace("&quot;", "\"").replace("&#039;", "'").replace("&amp;", "&");
     let s = re(r"[ \t\x{a0}]+").replace_all(&s, " ");
@@ -150,7 +158,7 @@ pub fn plain(html: &str) -> String {
 
 /// Метка строки («# » заголовок, «• » пункт) отдельно от текста.
 pub fn mark(line: &str) -> (&str, &str) {
-    for m in ["# ", "• "] {
+    for m in ["# ", "• ", "! "] {
         if let Some(rest) = line.strip_prefix(m) {
             return (m, rest);
         }
@@ -173,7 +181,8 @@ pub fn to_russian(text: &str) -> R<String> {
     let agent: ureq::Agent = ureq::Agent::config_builder().timeout_global(Some(std::time::Duration::from_secs(20))).build().into();
     let mut out = vec![];
     for lines in parts {
-        let bare = lines.iter().map(|l| mark(l).1).collect::<Vec<_>>().join("\n");
+        // адреса картинок переводчику не отдаём
+        let bare = lines.iter().map(|l| if mark(l).0 == "! " { "" } else { mark(l).1 }).collect::<Vec<_>>().join("\n");
         let v: Value = agent.post("https://translate.googleapis.com/translate_a/single?client=gtx&sl=auto&tl=ru&dt=t")
             .send_form([("q", bare.as_str())]).map_err(|e| e.to_string())?
             .body_mut().read_json().map_err(|e| e.to_string())?;
@@ -181,9 +190,10 @@ pub fn to_russian(text: &str) -> R<String> {
         let ru_lines: Vec<&str> = ru.split('\n').collect();
         // строк столько же: возвращаем метки на место
         if ru_lines.len() == lines.len() {
-            out.extend(lines.iter().zip(ru_lines).map(|(l, r)| format!("{}{}", mark(l).0, r.trim())));
+            out.extend(lines.iter().zip(ru_lines).map(|(l, r)| if mark(l).0 == "! " { l.to_string() } else { format!("{}{}", mark(l).0, r.trim()) }));
         } else {
             out.push(ru);
+            out.extend(lines.iter().filter(|l| mark(l).0 == "! ").map(|l| l.to_string()));
         }
     }
     Ok(out.join("\n"))
@@ -197,6 +207,10 @@ mod t {
     fn translate() {
         let r = super::to_russian("# Installation\n• Download the file\n\nEnjoy the mod").unwrap();
         assert!(r.starts_with("# ") && r.lines().count() == 4 && r.contains("• "), "{r}");
+    }
+    #[test]
+    fn plain_keeps_pictures() {
+        assert_eq!(super::plain(r#"a<br><img class="x" src="https://h/p.png">b"#), "a\n\n! https://h/p.png\nb");
     }
     #[test]
     fn plain() {

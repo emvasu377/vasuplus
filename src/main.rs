@@ -12,6 +12,7 @@ mod mods;
 mod ru;
 mod tabs;
 mod ui;
+mod view3d;
 mod vpk;
 mod vres;
 mod win;
@@ -115,7 +116,7 @@ impl Setup {
     }
 
     fn form(&mut self, ui: &mut egui::Ui) {
-        egui::Frame::new().fill(CARD).corner_radius(egui::CornerRadius::same(8)).inner_margin(12).show(ui, |ui| {
+        egui::Frame::new().fill(CARD).corner_radius(egui::CornerRadius::same(4)).inner_margin(12).show(ui, |ui| {
             ui.set_width(ui.available_width() - 4.0);
             ui.label(tb("Что установить", 14.0, TXT));
             for ((_, label, mb, _), on) in engine::PARTS.iter().zip(&mut self.parts) {
@@ -124,7 +125,7 @@ impl Setup {
             wrap(ui, "Всегда ставятся: сама программа, картинки, Custom HUD colors, полоска HP и небольшие моды. Пропущенное можно доставить позже во вкладке «Мои моды».", 12.0, MUT);
         });
         ui.add_space(10.0);
-        egui::Frame::new().fill(CARD).corner_radius(egui::CornerRadius::same(8)).inner_margin(12).show(ui, |ui| {
+        egui::Frame::new().fill(CARD).corner_radius(egui::CornerRadius::same(4)).inner_margin(12).show(ui, |ui| {
             ui.set_width(ui.available_width() - 4.0);
             ui.label(tb("Поставить мои моды", 14.0, TXT));
             for (name, on) in engine::EXTRAS.iter().zip(&mut self.extras) {

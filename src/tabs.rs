@@ -58,9 +58,10 @@ impl Main {
             for (k, label) in opts {
                 let on = *k == cur;
                 let r = egui::Frame::new().fill(if on { hex(0x3a1a2c) } else { CARD2 }).stroke(Stroke::new(1.0, if on { ACC } else { CARD2 }))
-                    .corner_radius(CornerRadius::same(8)).inner_margin(egui::Margin::symmetric(10, 4)).show(ui, |ui| {
+                    .corner_radius(CornerRadius::same(4)).inner_margin(egui::Margin::symmetric(10, 4)).show(ui, |ui| {
                         ui.label(t(format!("{}  {label}", if on { "●" } else { "○" }), 13.0, if on { ACCT } else { TXT }));
                     }).response.interact(Sense::click()).on_hover_cursor(egui::CursorIcon::PointingHand);
+                glow(ui, &r);
                 if r.clicked() && !on {
                     out = Some(k.to_string());
                 }
@@ -78,12 +79,13 @@ impl Main {
                 let on = **k == cur;
                 // кнопка вне карточки: клик по всей карточке иначе перехватывает её нажатие
                 ui.allocate_ui_with_layout(Vec2::new(w, img.y + 82.0), Layout::top_down(Align::Center), |ui| {
-                    let r = egui::Frame::new().stroke(Stroke::new(2.0, if on { ACC } else { CARD })).corner_radius(CornerRadius::same(12)).inner_margin(2).show(ui, |ui| {
+                    let r = egui::Frame::new().stroke(Stroke::new(2.0, if on { ACC } else { CARD })).corner_radius(CornerRadius::same(6)).inner_margin(2).show(ui, |ui| {
                         ui.allocate_ui_with_layout(Vec2::new(img.x, 0.0), Layout::top_down(Align::Center), |ui| {
-                            ui.add(egui::Image::new(format!("file:///{fp}")).fit_to_exact_size(img).corner_radius(12));
+                            ui.add(egui::Image::new(format!("file:///{fp}")).fit_to_exact_size(img).corner_radius(6));
                             ui.label(t(**label, 12.0, MUT));
                         });
                     }).response.interact(Sense::click()).on_hover_cursor(egui::CursorIcon::PointingHand);
+                    glow(ui, &r);
                     if r.clicked() {
                         out = Some(k.to_string());
                     }
@@ -327,7 +329,7 @@ fn cloth_tile(ui: &mut Ui, icon: i64, name: &str, on: &mut bool) -> bool {
     }
     let k = ui.ctx().animate_bool_with_time(resp.id, *on, 0.12);
     let p = ui.painter();
-    p.rect_filled(r, egui::CornerRadius::same(12), CARD2);
+    p.rect_filled(r, egui::CornerRadius::same(6), CARD2);
     let img = egui::Rect::from_center_size(egui::pos2(r.left() + 26.0, r.center().y), Vec2::splat(34.0));
     egui::Image::new(format!("file:///{}/heroes/{icon}.png", engine::lib())).paint_at(ui, img);
     let p = ui.painter();
@@ -390,6 +392,7 @@ pub fn vin_cards(m: &mut Main, ui: &mut Ui) {
 Стандартная: оригинальная Виндикта и её оружие из игры, звуки и прицел ниже остаются. Работает в режиме Burden; «Старый» всегда с Makiatto."), None, |m, ui, r| {
         if r { m.seg_key(ui, "vin.skin", &[("makiatto", "Makiatto"), ("std", "Стандартная")]) } else { m.shots(ui, "mk") }
     });
+    crate::db::own_block(m, ui, "vin");
     m.card(ui, Card::new("Выстрелы", "Звук обычной стрельбы. Izanagi: выстрел винтовки Izanagi's Burden. M4A1-S: выстрел M4A1-S. Стандарт: оригинальный звук Виндикты из игры. \
 Любой из трёх можно прослушать кнопками ниже."), None, |m, ui, r| {
         if r {
@@ -442,13 +445,14 @@ pub fn vin_cards(m: &mut Main, ui: &mut Ui) {
 }
 
 pub fn snow_card(m: &mut Main, ui: &mut Ui) {
-    m.simple(ui, Card::new("Убрать снегопад", "Убирает только падающий снег: материал хлопьев получает нулевой размер. Снег на земле остаётся. После новой обновы игры снегопад может вернуться."), "snow.off");
+    m.card(ui, Card::new("Убрать снегопад", "Убирает только падающий снег: материал хлопьев получает нулевой размер. Снег на земле остаётся. После новой обновы игры снегопад может вернуться."), Some("snow.off"), |m, ui, r| if !r { m.shots(ui, "sn") });
 }
 
 pub fn hero_cards(m: &mut Main, ui: &mut Ui, hero: &str) {
     if hero == "haze" {
     m.card(ui, Card::new("Хейза: скин", "Kafka as Haze (Honkai Star Rail), автор Mitzubishii: модель, портреты, иконки способностей. Файл pak16."), Some("mod.haze"),
         |m, ui, r| if !r { m.shots(ui, "hz") });
+    crate::db::own_block(m, ui, hero);
     m.card(ui, Card::new("Хейза: озвучка", "Реплики Хейзы голосом Kafka (больше 600 звуков). Работает отдельно от скина. Файл pak17."), Some("mod.haze.voice"), |m, ui, r| if !r {
         let it: Vec<(&str, Option<&str>, String)> = [("Злость", "angry_01"), ("Осторожно", "be_careful_01"), ("Чудом выжил", "close_call_01"), ("Тревога", "concerned_01")]
             .iter().map(|(n, k)| (*n, Some("haze_voice.vpk"), format!("sounds/vo/haze/haze_{k}.vsnd_c"))).collect();
@@ -457,6 +461,7 @@ pub fn hero_cards(m: &mut Main, ui: &mut Ui, hero: &str) {
     } else if hero == "venator" {
     m.card(ui, Card::new("Венатор: скин", "Viscount Quinn, Vampire Venator: модель, эффекты способностей, портреты. Файл pak18."), Some("mod.venator"),
         |m, ui, r| if !r { m.shots(ui, "vn") });
+    crate::db::own_block(m, ui, hero);
     } else {
     m.card(ui, Card::new("Виолет: мод", "Tiger over Violet Slide Brush: тигр вместо кисти в скольжении Виолет, эффекты кисти. Файл pak19."), Some("mod.violet"),
         |m, ui, r| if !r { m.shots(ui, "vt") });
@@ -515,7 +520,7 @@ pub fn tab_gfx(m: &mut Main, ui: &mut Ui) {
             m.set("gfx.scale", v as i64);
         }
     });
-    egui::Frame::new().fill(CARD).stroke(Stroke::new(1.0, LINE)).corner_radius(CornerRadius::same(14)).inner_margin(14).show(ui, |ui| {
+    egui::Frame::new().fill(CARD).stroke(Stroke::new(1.0, LINE)).corner_radius(CornerRadius::same(6)).inner_margin(14).show(ui, |ui| {
         ui.set_width(ui.available_width());
         for (key, label, ch, _) in engine::GFX {
             ui.horizontal(|ui| {

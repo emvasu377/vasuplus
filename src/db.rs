@@ -4,7 +4,7 @@ use crate::engine;
 use crate::mods::{self, Store};
 use crate::ui::*;
 use crate::{audio, browse, win};
-use egui::{Align, Color32, CornerRadius, Frame, Layout, Margin, Sense, Ui, Vec2};
+use egui::{Align, CornerRadius, Frame, Layout, Margin, Sense, Ui, Vec2};
 use serde_json::Value;
 use std::collections::{BTreeSet, HashMap, HashSet};
 
@@ -26,7 +26,11 @@ pub struct Db {
     /// ключ мода -> подпись на кнопке, пока идёт установка
     busy: HashMap<String, String>,
     /// выбор файлов: (вид, id, название, файлы, отмеченные)
-    pick: Option<(String, i64, String, Vec<(String, u64, String)>, Vec<bool>)>,
+    pick: Option<(String, i64, String, Vec<browse::ModFile>, Vec<bool>)>,
+    /// ждёт согласия скачать ради 3D-просмотра: (название, файл)
+    ask3d: Option<(String, browse::ModFile)>,
+    /// что установленный мод делает с персонажем (по id); считается один раз
+    look: HashMap<String, Option<&'static str>>,
     /// открытая страница мода
     open: Option<ModPage>,
     /// для каких модов уже спрашивали название страницы
@@ -56,8 +60,10 @@ impl Default for Db {
     fn default() -> Db {
         // превью каталога каждый запуск заново, чтобы папка не росла
         let _ = std::fs::remove_dir_all(format!("{}/gbthumb", engine::data()));
+        // остатки 3D-просмотра, если программу закрыли аварийно
+        let _ = std::fs::remove_dir_all(format!("{}/preview", engine::data()));
         Db { kind: "Mod".into(), cat: "0".into(), heroes: BTreeSet::new(), sort: browse::SORTS[0].0.into(), q: String::new(), adult: false, view: "tiles".into(),
-            page: 0, gen: 0, recs: vec![], total: 0, info: String::new(), started: false, thumbs: HashMap::new(), busy: HashMap::new(), pick: None, open: None, titled: HashSet::new() }
+            page: 0, gen: 0, recs: vec![], total: 0, info: String::new(), started: false, thumbs: HashMap::new(), busy: HashMap::new(), pick: None, ask3d: None, look: HashMap::new(), open: None, titled: HashSet::new() }
     }
 }
 
@@ -199,7 +205,7 @@ pub fn install_extras(m: &mut Main, names: Vec<String>) {
     }
 }
 /// Качает файлы по очереди; done — id уже добавленных, в игру всё применяется после последнего.
-fn download(m: &mut Main, kind: String, rid: i64, name: String, mut rest: Vec<(String, u64, String)>, mut done: Vec<String>) {
+fn download(m: &mut Main, kind: String, rid: i64, name: String, mut rest: Vec<browse::ModFile>, mut done: Vec<String>) {
     if rest.is_empty() {
         return;
     }
@@ -253,6 +259,10 @@ fn download(m: &mut Main, kind: String, rid: i64, name: String, mut rest: Vec<(S
                         m.log(format!("из базы: {} ({}), будет в pak{:02}", mods::s(&e, "name"), mods::s(&e, "kind"), mods::slot(&e)));
                     }
                     m.db.busy.remove(&key);
+                    // просмотр скачанного сменится на установленный мод
+                    if m.view3d.as_ref().is_some_and(|v| v.page == key) {
+                        m.view3d = None;
+                    }
                     if !rest.is_empty() {
                         download(m, kind, rid, name, rest, done);
                     } else {
@@ -267,41 +277,54 @@ fn download(m: &mut Main, kind: String, rid: i64, name: String, mut rest: Vec<(S
 
 /// Добавление мода файлом, забор из addons и автоисправление конфликтов.
 fn mod_tools(m: &mut Main, ui: &mut Ui) {
-    heading(ui, "Свои файлы и конфликты", "Добавьте .vpk, .zip, .rar или .7z: приложение определит, что это (скин, звук, HUD), найдёт героя, даст включать части по отдельности и разведёт конфликты файлов. Скачанные из библиотеки попадают в «Мои моды».");
-    ui.add_space(6.0);
-    ui.horizontal(|ui| {
-        if pill_btn(ui, "+ Добавить мод…", ACC, ONACC, 15.0, Vec2::new(16.0, 6.0)).clicked() {
-            import_pick(m);
-        }
-        if pill_btn(ui, "Забрать из addons…", CARD2, TXT, 15.0, Vec2::new(16.0, 6.0)).clicked() {
-            import_adopt(m);
-        }
-        if pill_btn(ui, "Проверить конфликты", CARD2, TXT, 15.0, Vec2::new(16.0, 6.0)).clicked() {
-            m.mods_ver += 1;
-        }
-    });
     let mut af = m.eng.autofix();
     let mut flip = false;
-    Card::new("Автоисправление конфликтов", "Если два мода кладут один и тот же файл, игра берёт файл из мода с меньшим номером pak, а второй мод ломается наполовину. \
-Автофикс убирает общие файлы из мода с большим номером, чтобы побеждал один мод, а остальное у обоих работало. Выключено: моды ставятся как есть.")
-        .show(ui, |ui, r| if r { flip = switch(ui, &mut af) });
+    ui.horizontal_wrapped(|ui| {
+        if add_flat(ui, flat("+ Добавить мод…", false)).on_hover_text(crate::i18n::tr("Добавьте .vpk, .zip, .rar или .7z: приложение определит, что это (скин, звук, HUD), найдёт героя, даст включать части по отдельности и разведёт конфликты файлов. Скачанные из библиотеки попадают в «Мои моды».")).clicked() {
+            import_pick(m);
+        }
+        if add_flat(ui, flat("Забрать из addons…", false)).clicked() {
+            import_adopt(m);
+        }
+        if add_flat(ui, flat("Проверить конфликты", false)).clicked() {
+            m.mods_ver += 1;
+        }
+        ui.add_space(8.0);
+        flip = switch_hint(ui, &mut af, "Если два мода кладут один и тот же файл, игра берёт файл из мода с меньшим номером pak, а второй мод ломается наполовину. \
+Автофикс убирает общие файлы из мода с большим номером, чтобы побеждал один мод, а остальное у обоих работало. Выключено: моды ставятся как есть.");
+        ui.label(t("Автоисправление конфликтов", 13.0, MUT));
+    });
     if flip {
         m.eng.state["autofix"] = af.into();
         m.apply_mods();
     }
 }
 
+/// Спокойная кнопка панели каталога: тонкая рамка, без заливки; выбранное подсвечено.
+fn flat<'a>(text: &str, on: bool) -> egui::Button<'a> {
+    egui::Button::new(t(text, 13.0, if on { ACCT } else { TXT }))
+        .fill(if on { CARD2 } else { BG })
+        .stroke(egui::Stroke::new(1.0, if on { ACC } else { LINE }))
+        .corner_radius(CornerRadius::same(4))
+        .min_size(Vec2::new(0.0, 32.0))
+}
+fn add_flat(ui: &mut Ui, b: egui::Button<'_>) -> egui::Response {
+    let r = ui.add(b);
+    glow(ui, &r);
+    r
+}
+
 /// Кнопка с выпадающим списком; список закрывается щелчком мимо.
 fn dropdown(ui: &mut Ui, label: egui::Button<'_>, width: f32, body: impl FnOnce(&mut Ui)) {
-    let r = ui.add(label.corner_radius(CornerRadius::same(8)).min_size(Vec2::new(0.0, 30.0)));
+    let r = add_flat(ui, label);
     egui::Popup::from_toggle_button_response(&r).close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside).show(|ui| {
         ui.set_width(width);
         body(ui);
     });
 }
 
-fn pick_label(text: &str, active: bool) -> egui::Button<'_> {
-    egui::Button::new(t(format!("{text}  ⏷"), 13.5, if active { ACCT } else { TXT })).fill(CARD2)
+fn pick_label<'a>(text: &str, active: bool) -> egui::Button<'a> {
+    flat(&format!("{text}  ⏷"), active)
 }
 
 fn hero_icon(hid: i64) -> egui::Image<'static> {
@@ -311,12 +334,13 @@ fn hero_icon(hid: i64) -> egui::Image<'static> {
 fn hero_cell(ui: &mut Ui, hid: i64, name: &str, on: bool) -> bool {
     let (r, resp) = ui.allocate_exact_size(Vec2::new(64.0, 74.0), Sense::click());
     let p = ui.painter();
-    p.rect_filled(r.shrink(1.0), CornerRadius::same(10), if on { ACC } else { CARD2 });
+    p.rect_filled(r.shrink(1.0), CornerRadius::same(4), if on { ACC } else { CARD2 });
     let ic = format!("{}/heroes/{hid}.png", engine::lib());
     let img = egui::Rect::from_center_size(egui::pos2(r.center().x, r.top() + 5.0 + 21.5), Vec2::splat(43.0));
     egui::Image::new(format!("file:///{ic}")).paint_at(ui, img);
     let size = if name.chars().count() > 9 { 9.5 } else { 11.0 };
     ui.painter().text(egui::pos2(r.center().x, r.top() + 64.0), egui::Align2::CENTER_CENTER, name, if on { bold(size) } else { font(size) }, if on { ONACC } else { TXT });
+    glow(ui, &resp);
     resp.on_hover_cursor(egui::CursorIcon::PointingHand).clicked()
 }
 
@@ -324,13 +348,24 @@ fn hero_cell(ui: &mut Ui, hid: i64, name: &str, on: bool) -> bool {
 fn toolbar(d: &mut Db, ui: &mut Ui) -> bool {
     let mut again = false;
     ui.horizontal_wrapped(|ui| {
+        // поле поиска и списки одной формы
+        let v = ui.visuals_mut();
+        v.extreme_bg_color = BG;
+        for w in [&mut v.widgets.inactive, &mut v.widgets.hovered, &mut v.widgets.active] {
+            w.corner_radius = CornerRadius::same(4);
+            w.bg_stroke = egui::Stroke::new(1.0, LINE);
+        }
+        ui.spacing_mut().button_padding = Vec2::new(12.0, 5.0);
         let r = ui.add(egui::TextEdit::singleline(&mut d.q).hint_text(t("Поиск модов…", 13.5, MUT)).desired_width(220.0).font(font(14.0)).margin(egui::Margin::symmetric(8, 7)));
         if r.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
             again = true;
         }
-        if seg(ui, &mut d.kind, &[("Mod", "Моды и скины"), ("Sound", "Звуки")]) {
-            d.cat = "0".into();
-            again = true;
+        for (id, name) in [("Mod", "Моды и скины"), ("Sound", "Звуки")] {
+            if add_flat(ui, flat(name, d.kind == id)).clicked() && d.kind != id {
+                d.kind = id.to_string();
+                d.cat = "0".into();
+                again = true;
+            }
         }
 
         let chosen: Vec<(i64, &str)> = browse::HEROES.iter().filter(|h| d.heroes.contains(&h.0)).map(|h| (h.0, h.1)).collect();
@@ -338,7 +373,7 @@ fn toolbar(d: &mut Db, ui: &mut Ui) -> bool {
             [] => pick_label("Все герои", false),
             [(hid, name), rest @ ..] => {
                 let more = if rest.is_empty() { String::new() } else { format!(" +{}", rest.len()) };
-                egui::Button::new((hero_icon(*hid), t(format!("{name}{more}  ⏷"), 13.5, ACCT))).fill(CARD2)
+                egui::Button::new((hero_icon(*hid), t(format!("{name}{more}  ⏷"), 13.0, ACCT))).fill(CARD2).stroke(egui::Stroke::new(1.0, ACC)).corner_radius(CornerRadius::same(4)).min_size(Vec2::new(0.0, 32.0))
             }
         };
         // 5 плиток по 64 с отступом 4 и место под полосу прокрутки
@@ -400,6 +435,10 @@ fn toolbar(d: &mut Db, ui: &mut Ui) -> bool {
                 }
             }
         });
+        if add_flat(ui, flat("⟳", false)).on_hover_text(crate::i18n::tr("Обновить")).clicked() {
+            d.thumbs.retain(|_, v| v.is_some()); // не загрузившиеся картинки запросить снова
+            again = true;
+        }
     });
     again
 }
@@ -414,7 +453,7 @@ fn sticky(m: &mut Main, ui: &mut Ui, panel: egui::Rect) -> bool {
     // щелчки по фону полосы не должны доставаться карточкам под ней
     ui.interact(area, id.with("block"), Sense::click_and_drag());
     let mut c = ui.new_child(egui::UiBuilder::new().id_salt("sticky").max_rect(area).layout(Layout::top_down(Align::Min)));
-    let used = egui::Frame::new().fill(CARD).stroke(egui::Stroke::new(1.0, CARD2)).corner_radius(CornerRadius::same(14)).inner_margin(10).show(&mut c, |ui| {
+    let used = egui::Frame::new().fill(BG).inner_margin(egui::Margin::symmetric(0, 8)).show(&mut c, |ui| {
         ui.set_width(ui.available_width());
         again |= toolbar(&mut m.db, ui);
     }).response.rect.height();
@@ -440,7 +479,7 @@ fn open_page(m: &mut Main, kind: String, rid: i64, name: String) {
         });
         if !crate::i18n::en() && !text.is_empty() {
             // перевод идёт рядом с картинками, чтобы не задерживать их
-            let (tx, ctx, k) = (tx.clone(), ctx.clone(), kind.clone());
+            let (tx, ctx, k, text) = (tx.clone(), ctx.clone(), kind.clone(), text.clone());
             std::thread::spawn(move || {
                 let ru = browse::to_russian(&text);
                 Main::post(&tx, &ctx, move |m| {
@@ -452,7 +491,16 @@ fn open_page(m: &mut Main, kind: String, rid: i64, name: String) {
         }
         let dir = format!("{}/gbthumb", engine::data());
         let _ = std::fs::create_dir_all(&dir);
-        for (i, im) in images.iter().take(6).enumerate() {
+        // картинки из описания: докачиваются по одной, окно перерисовывается после каждой
+        for url in text.lines().filter_map(|l| l.strip_prefix("! ")).take(12) {
+            let path = desc_image(url);
+            let part = format!("{path}.part");
+            // сначала в сторону: недописанный файл окно не должно увидеть
+            if !std::path::Path::new(&path).is_file() && browse::get(url).ok().and_then(|b| std::fs::write(&part, b).ok()).is_some() && std::fs::rename(&part, &path).is_ok() {
+                Main::post(&tx, &ctx, |_| {});
+            }
+        }
+        for (i, im) in images.iter().take(12).enumerate() {
             let path = format!("{dir}/page_{kind}_{rid}_{i}.jpg");
             let url = format!("{}/{}", im["_sBaseUrl"].as_str().unwrap_or(""), im["_sFile"].as_str().unwrap_or(""));
             if !std::path::Path::new(&path).is_file() && browse::get(&url).ok().and_then(|b| std::fs::write(&path, b).ok()).is_none() {
@@ -500,17 +548,18 @@ fn gb_ref(key: &str) -> Option<(String, i64)> {
     Some((k.to_string(), r.parse().ok()?))
 }
 
-fn stat(ui: &mut Ui, label: &str, value: String) {
-    egui::Frame::new().fill(CARD).corner_radius(CornerRadius::same(10)).inner_margin(Margin::symmetric(14, 8)).show(ui, |ui| {
-        ui.vertical(|ui| {
-            ui.label(t(label, 11.5, MUT));
-            ui.label(tb(value, 14.0, TXT));
-        });
-    });
-}
-
 fn description(v: &Value) -> String {
     [v["_sDescription"].as_str(), v["_sText"].as_str()].into_iter().flatten().map(browse::plain).filter(|s| !s.is_empty()).collect::<Vec<_>>().join("\n\n")
+}
+
+/// Куда ложится картинка из описания мода.
+fn desc_image(url: &str) -> String {
+    use std::hash::{Hash, Hasher};
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    url.hash(&mut h);
+    let ext = url.split('?').next().and_then(|u| u.rsplit('.').next()).map(str::to_lowercase)
+        .filter(|e| ["png", "jpg", "jpeg", "gif", "webp"].contains(&e.as_str())).unwrap_or("png".into());
+    format!("{}/gbthumb/desc_{:x}.{ext}", engine::data(), h.finish())
 }
 
 /// Заголовки крупнее, пункты с отступом, абзацы раздельно.
@@ -520,6 +569,16 @@ fn rich_text(ui: &mut Ui, text: &str) {
         let (mark, body) = browse::mark(l.trim());
         if body.is_empty() {
             ui.add_space(8.0);
+        } else if mark == "! " {
+            let path = desc_image(body);
+            if std::path::Path::new(&path).is_file() {
+                ui.add_space(4.0);
+                let img = egui::Image::new(format!("file:///{path}")).fit_to_original_size(1.0).max_width(ui.available_width()).corner_radius(4).sense(Sense::click());
+                // по центру: узкая картинка не должна оставлять пустоту только справа
+                if ui.vertical_centered(|ui| ui.add(img)).inner.on_hover_cursor(egui::CursorIcon::ZoomIn).clicked() {
+                    zoom(ui.ctx(), &path);
+                }
+            }
         } else if mark == "# " || (mark.is_empty() && body.ends_with(':') && body.chars().count() < 60) {
             ui.add_space(6.0);
             ui.add(egui::Label::new(egui::RichText::new(body).font(bold(21.0)).color(ACCT)).wrap());
@@ -545,15 +604,295 @@ fn ago(ts: i64) -> String {
     }
 }
 
+/// Шапка открытого мода: картинка во всю ширину, поверх неё имя и подпись.
+fn hero(ui: &mut Ui, img: Option<&str>, title: &str, sub: &str) {
+    let w = ui.available_width();
+    let (rc, _) = ui.allocate_exact_size(Vec2::new(w, (w * 0.28).clamp(170.0, 260.0)), Sense::hover());
+    ui.painter().rect_filled(rc, CornerRadius::same(6), CARD2);
+    if let Some(p) = img {
+        paint_cover(ui, rc, p, CornerRadius::same(6));
+    }
+    // затемнение снизу, чтобы подпись читалась на любой картинке
+    let mut g = egui::Mesh::default();
+    let dark = egui::Color32::from_black_alpha(230);
+    let mid = egui::pos2(rc.left(), rc.top() + rc.height() * 0.35);
+    for (at, c) in [(mid, egui::Color32::TRANSPARENT), (egui::pos2(rc.right(), mid.y), egui::Color32::TRANSPARENT), (rc.left_bottom(), dark), (rc.right_bottom(), dark)] {
+        g.colored_vertex(at, c);
+    }
+    g.add_triangle(0, 1, 2);
+    g.add_triangle(1, 3, 2);
+    ui.painter().add(g);
+    let area = egui::Rect::from_min_max(egui::pos2(rc.left() + 18.0, rc.bottom() - 66.0), rc.right_bottom() - Vec2::new(18.0, 10.0));
+    let mut c = ui.new_child(egui::UiBuilder::new().max_rect(area).layout(Layout::top_down(Align::Min)));
+    c.add(egui::Label::new(tb(title, 26.0, ONACC)).truncate());
+    c.add(egui::Label::new(t(sub, 13.0, TXT)).truncate());
+}
+
+/// Равные плитки на всю ширину; картинка целиком, по щелчку крупно.
+fn gallery(ui: &mut Ui, images: &[String]) {
+    let w = ui.available_width();
+    let n = ((w / 260.0) as usize).max(1);
+    let cw = (w - ui.spacing().item_spacing.x * (n - 1) as f32) / n as f32;
+    for row in images.chunks(n) {
+        ui.horizontal(|ui| {
+            // неполный ряд — по центру
+            let used = row.len() as f32 * cw + (row.len() - 1) as f32 * ui.spacing().item_spacing.x;
+            ui.add_space(((w - used) / 2.0).max(0.0));
+            for p in row {
+                let (r, resp) = ui.allocate_exact_size(Vec2::new(cw, cw * 9.0 / 16.0), Sense::click());
+                ui.painter().rect_filled(r, CornerRadius::same(4), BG);
+                ui.put(r, egui::Image::new(format!("file:///{p}")).max_size(r.size()).corner_radius(4));
+                if resp.on_hover_cursor(egui::CursorIcon::ZoomIn).clicked() {
+                    zoom(ui.ctx(), p);
+                }
+            }
+        });
+    }
+}
+
+/// Ряд рамок «подпись и значение».
+fn info_boxes(ui: &mut Ui, boxes: &[(&str, String)]) {
+    if boxes.is_empty() {
+        return;
+    }
+    ui.columns(boxes.len(), |cols| {
+        for (ui, (label, value)) in cols.iter_mut().zip(boxes) {
+            Frame::new().stroke(egui::Stroke::new(1.0, LINE)).corner_radius(CornerRadius::same(4)).inner_margin(Margin::symmetric(12, 8)).show(ui, |ui| {
+                ui.set_width(ui.available_width());
+                let icon = match *label {
+                    "Автор" => "👤",
+                    "Скачиваний" => "📥",
+                    "Просмотров" => "👁",
+                    "Лайков" => "♥",
+                    "Опубликован" => "📅",
+                    _ => "✏",
+                };
+                ui.horizontal(|ui| {
+                    ui.label(t(icon, 13.0, ACCT));
+                    ui.add(egui::Label::new(t(*label, 12.0, MUT)).truncate());
+                });
+                ui.add(egui::Label::new(tb(value.as_str(), 16.0, TXT)).truncate());
+            });
+        }
+    });
+}
+
 /// Страница мода на месте списка (между боковым меню и шапкой); прокрутка списка сохраняется.
+fn supported(n: &str) -> bool {
+    [".zip", ".vpk", ".rar", ".7z"].iter().any(|x| n.to_lowercase().ends_with(x))
+}
+
+/// Кнопки открытой страницы мода: живут в нижней полосе, поэтому видны при любой прокрутке.
+/// Окно перед 3D-просмотром: модель лежит внутри файла мода, поэтому его сначала надо скачать.
+fn ask3d_window(m: &mut Main, ctx: &egui::Context) {
+    let Some((title, file)) = m.db.ask3d.clone() else { return };
+    let (mut go, mut close) = (false, false);
+    let frame = Frame::new().fill(CARD).stroke(egui::Stroke::new(1.0, LINE)).corner_radius(CornerRadius::same(6)).inner_margin(20);
+    let shown = egui::Modal::new(egui::Id::new("vasu_ask3d")).backdrop_color(egui::Color32::from_black_alpha(190)).frame(frame).show(ctx, |ui| {
+        ui.set_width(430.0);
+        ui.label(tb("Нужно скачать мод", 20.0, TXT));
+        ui.add_space(4.0);
+        ui.add(egui::Label::new(t(format!("Чтобы посмотреть модель, надо скачать файл «{}» ({:.1} МБ).", file.0, file.1 as f64 / 1048576.0), 13.5, TXT)).wrap());
+        ui.add(egui::Label::new(t("В игру ничего не установится, после просмотра файл удалится.", 13.0, MUT)).wrap());
+        ui.add_space(14.0);
+        ui.horizontal(|ui| {
+            let size = Vec2::new(200.0, 36.0);
+            go = ui.add(egui::Button::new(t("Скачать и посмотреть", 14.0, ONACC)).fill(ACC).corner_radius(CornerRadius::same(4)).min_size(size)).clicked();
+            close = add_flat(ui, flat("Отмена", false).min_size(size)).clicked();
+        });
+    });
+    if go {
+        m.db.ask3d = None;
+        preview(m, ctx, &title, &file);
+    } else if close || shown.should_close() {
+        m.db.ask3d = None;
+    }
+}
+
+/// 3D-просмотр файла мода без установки.
+fn preview(m: &mut Main, ctx: &egui::Context, title: &str, file: &browse::ModFile) {
+    let root = format!("{}/preview", engine::data());
+    // прошлое окно и остатки прошлых запусков
+    m.view3d = None;
+    let _ = std::fs::remove_dir_all(&root);
+    let stamp = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis());
+    let game = format!("{}/pak01_dir.vpk", m.eng.citadel);
+    let mut v = crate::view3d::View::download(title.to_string(), file.2.clone(), format!("{root}/{stamp}"), game, ctx);
+    v.page = m.db.open.as_ref().map(|p| format!("{}/{}", p.kind, p.rid)).unwrap_or_default();
+    v.reveal = true;
+    m.view3d = Some(v);
+}
+
+/// 3D установленного мода на странице page.
+fn item_view(m: &Main, ctx: &egui::Context, page: &str, e: &Value) -> crate::view3d::View {
+    let store = m.eng.store();
+    let (vpk, paths) = (store.path(e), store.paths(e));
+    let game = format!("{}/pak01_dir.vpk", m.eng.citadel);
+    let list = crate::view3d::models(&vpk, &paths, &game);
+    let mut v = crate::view3d::View::open(mods::s(e, "name").to_string(), vpk, game, list, ctx);
+    (v.page, v.item) = (page.to_string(), mods::s(e, "id").to_string());
+    v
+}
+
+/// Файл вшитого скина EMVASU: модель берётся из него, скачивать и включать мод не нужно.
+fn own_model(m: &Main, hero: &str) -> Option<(&'static str, &'static str)> {
+    Some(match hero {
+        "haze" => ("Хейза", "haze_model.vpk"),
+        "venator" => ("Венатор", "venator.vpk"),
+        "vin" if m.s("vin") == "old" => ("Виндикта", "vin_old.vpk"),
+        "vin" => ("Виндикта", "vin_core.vpk"),
+        _ => return None,
+    })
+}
+
+fn open_own(m: &mut Main, ctx: &egui::Context, hero: &str, title: &str, file: &str, reveal: bool) {
+    let game = format!("{}/pak01_dir.vpk", m.eng.citadel);
+    let mut v = crate::view3d::View::open_file(title.to_string(), format!("{}/{file}", engine::lib()), game, ctx);
+    (v.page, v.item, v.reveal) = (format!("own:{hero}"), file.to_string(), reveal);
+    m.view3d = Some(v);
+}
+
+/// Окно 3D под карточкой вшитого скина.
+pub fn own_block(m: &mut Main, ui: &mut Ui, hero: &str) {
+    let Some((title, file)) = own_model(m, hero) else { return };
+    let page = format!("own:{hero}");
+    // переключили вариант скина при открытом окне — сразу показываем новый
+    if m.view3d.as_ref().is_some_and(|v| v.page == page && v.item != file) {
+        open_own(m, ui.ctx(), hero, title, file, false);
+    }
+    view_block(m, ui, &page);
+    ui.add_space(6.0);
+}
+
+/// Окно 3D на странице page, если оно открыто.
+fn view_block(m: &mut Main, ui: &mut Ui, page: &str) {
+    // удалённый мод больше не показываем
+    if m.view3d.as_ref().is_some_and(|v| !v.page.starts_with("own:") && !v.item.is_empty() && !m.eng.items().iter().any(|e| mods::s(e, "id") == v.item)) {
+        m.view3d = None;
+    }
+    if let Some(v) = m.view3d.as_mut().filter(|v| v.page == page) {
+        if !crate::view3d::panel(v, ui) {
+            m.view3d = None;
+        }
+    }
+}
+
+/// Что установленный мод делает с персонажем; считается один раз на мод.
+fn look_of(m: &mut Main, e: &Value) -> Option<&'static str> {
+    let store = m.eng.store();
+    *m.db.look.entry(mods::s(e, "id").to_string()).or_insert_with(|| {
+        let paths = store.paths(e);
+        if !crate::view3d::has_hero(&paths) {
+            return None;
+        }
+        let game = format!("{}/pak01_dir.vpk", m.eng.citadel);
+        crate::view3d::look(&crate::view3d::models(&store.path(e), &paths, &game), &paths)
+    })
+}
+
+/// «3D-модель» слева в нижней полосе — только когда у открытого мода есть что показать.
+fn bar_3d(m: &mut Main, ui: &mut Ui) {
+    enum Src {
+        Item(Value),
+        Own(&'static str, &'static str),
+        Download(String, browse::ModFile),
+    }
+    // из нескольких частей берём включённую с моделью
+    let pick = |m: &mut Main, mut list: Vec<Value>| {
+        list.retain(|e| look_of(m, e).is_some());
+        let i = list.iter().position(|e| mods::enabled(e)).unwrap_or(0);
+        (!list.is_empty()).then(|| Src::Item(list.swap_remove(i)))
+    };
+    let (page, src) = if m.db.page_open(m.tab) {
+        let Some(p) = &m.db.open else { return };
+        let (page, info) = (format!("{}/{}", p.kind, p.rid), p.info.clone());
+        let mine: Vec<Value> = m.eng.items().iter().filter(|e| mods::s(e, "gb") == page).cloned().collect();
+        let src = if !mine.is_empty() {
+            pick(m, mine)
+        } else {
+            // файл ещё не скачан — судим по разделу GameBanana
+            info.and_then(|r| r.ok()).filter(model_category).and_then(|v| {
+                let ok: Vec<browse::ModFile> = v["_aFiles"].as_array().into_iter().flatten().map(browse::mod_file).filter(|f| supported(&f.0)).collect();
+                // у мода с вариантами первым бывает мелкий файл без модели, поэтому берём «default», а иначе самый большой
+                let main = ok.iter().find(|f| f.0.to_lowercase().contains("default")).or_else(|| ok.iter().max_by_key(|f| f.1))?;
+                Some(Src::Download(v["_sName"].as_str().unwrap_or("").to_string(), main.clone()))
+            })
+        };
+        (page, src)
+    } else {
+        let Some(key) = m.detail.clone().filter(|_| m.tab == 1 || m.tab == 2) else { return };
+        let src = if let Some(hero) = key.strip_prefix("own:") {
+            own_model(m, hero).map(|(t, f)| Src::Own(t, f))
+        } else {
+            let list = m.eng.items().iter().filter(|e| key.strip_prefix("item:") == Some(mods::s(e, "id")) || key.strip_prefix("grp:") == Some(mods::s(e, "group"))).cloned().collect();
+            pick(m, list)
+        };
+        (key, src)
+    };
+    let Some(src) = src else { return };
+    let open = m.view3d.as_ref().is_some_and(|v| v.page == page);
+    let (fill, fg) = if open { (CARD2, ACCT) } else { (ACC, ONACC) };
+    if !pill_btn(ui, "3D-модель", fill, fg, 15.0, Vec2::new(22.0, 6.0)).clicked() {
+        return;
+    }
+    // повторное нажатие закрывает
+    if open {
+        m.view3d = None;
+        return;
+    }
+    match src {
+        Src::Item(e) => {
+            let mut v = item_view(m, ui.ctx(), &page, &e);
+            v.reveal = true;
+            m.view3d = Some(v);
+        }
+        Src::Own(title, file) => open_own(m, ui.ctx(), &page[4..], title, file, true),
+        Src::Download(title, file) => m.db.ask3d = Some((title, file)),
+    }
+}
+
+/// Разделы GameBanana, где мод может менять модель.
+fn model_category(v: &Value) -> bool {
+    ["_aCategory", "_aSuperCategory"].iter().any(|k| matches!(v[*k]["_sName"].as_str(), Some("Skins" | "Model Replacement")))
+}
+
+pub fn page_bar(m: &mut Main, ui: &mut Ui) {
+    bar_3d(m, ui);
+    if !m.db.page_open(m.tab) {
+        return;
+    }
+    let Some(p) = &m.db.open else { return };
+    let Some(Ok(v)) = &p.info else { return };
+    let (kind, rid, key) = (p.kind.clone(), p.rid, format!("{}/{}", p.kind, p.rid));
+    let title = v["_sName"].as_str().unwrap_or(&p.name).to_string();
+    let url = v["_sProfileUrl"].as_str().unwrap_or("https://gamebanana.com").to_string();
+    let ok: Vec<browse::ModFile> = v["_aFiles"].as_array().into_iter().flatten().map(browse::mod_file).filter(|f| supported(&f.0)).collect();
+    if let Some(s) = m.db.busy.get(&key) {
+        ui.label(t(s.clone(), 13.0, MUT));
+    } else if ok.iter().any(|f| !installed(m, &key, &f.0)) {
+        if pill_btn(ui, "Установить", ACC, ONACC, 15.0, Vec2::new(22.0, 6.0)).clicked() {
+            if ok.len() == 1 {
+                download(m, kind, rid, title, ok, vec![]);
+            } else {
+                m.db.pick = Some((kind, rid, title, ok.clone(), vec![false; ok.len()]));
+            }
+        }
+    } else if !ok.is_empty() {
+        ui.label(t("Установлено ✓", 14.0, ACCT));
+    }
+    if add_flat(ui, flat("На сайте ↗", false)).clicked() {
+        win::open(&url);
+    }
+}
+
 pub fn page_view(m: &mut Main, ui: &mut Ui) {
     let Some(p) = &m.db.open else { return };
     let (kind, rid, name, info, images) = (p.kind.clone(), p.rid, p.name.clone(), p.info.clone(), p.images.clone());
     let key = format!("{kind}/{rid}");
     let (ru, mut original) = (p.ru.clone(), p.original);
     let mut close = false;
-    let mut get = None;
     let mut del: Vec<String> = vec![];
+    let mut show: Option<browse::ModFile> = None;
     ui.add_space(10.0);
     let esc = ui.ctx().memory(|x| x.top_modal_layer().is_none()) && ui.input(|i| i.key_pressed(egui::Key::Escape));
     if pill_btn(ui, "← Назад", CARD2, TXT, 14.0, Vec2::new(16.0, 6.0)).clicked() || esc {
@@ -563,19 +902,23 @@ pub fn page_view(m: &mut Main, ui: &mut Ui) {
             egui::ScrollArea::vertical().id_salt(rid).auto_shrink([false, false]).show(ui, |ui| {
                 ui.set_width(ui.available_width() - 20.0);
                 let title = info.as_ref().and_then(|r| r.as_ref().ok()).and_then(|v| v["_sName"].as_str()).unwrap_or(&name);
-                ui.add(egui::Label::new(tb(title, 24.0, TXT)).wrap());
+                let cat = info.as_ref().and_then(|r| r.as_ref().ok()).and_then(|v| v["_aCategory"]["_sName"].as_str()).unwrap_or("");
+                hero(ui, images.first().map(|s| s.as_str()), title, cat);
+                ui.add_space(8.0);
                 let mine: Vec<Value> = m.eng.items().iter().filter(|e| mods::s(e, "gb") == key).cloned().collect();
                 if !mine.is_empty() {
                     ui.add_space(6.0);
                     ui.label(tb("Установлено у вас", 17.0, TXT));
                     for e in &mine {
-                        Frame::new().fill(CARD).corner_radius(CornerRadius::same(12)).inner_margin(Margin::symmetric(12, 8)).show(ui, |ui| {
+                        Frame::new().fill(CARD).corner_radius(CornerRadius::same(6)).inner_margin(Margin::symmetric(12, 8)).show(ui, |ui| {
                             ui.set_width(ui.available_width());
                             item_controls(m, ui, e, true);
                         });
                         ui.add_space(4.0);
                     }
                 }
+                view_block(m, ui, &key);
+                ui.add_space(8.0);
                 let v = match &info {
                     None => {
                         ui.label(t("Загрузка…", 14.0, MUT));
@@ -591,39 +934,19 @@ pub fn page_view(m: &mut Main, ui: &mut Ui) {
                     }
                     Some(Ok(v)) => v,
                 };
-                if let Some(x) = v["_aCategory"]["_sName"].as_str() {
-                    wrap(ui, x, 13.5, MUT);
-                }
+                let n = |f: &str| v[f].as_i64();
+                let mut top: Vec<(&str, String)> = v["_aSubmitter"]["_sName"].as_str().map(|x| ("Автор", x.to_string())).into_iter().collect();
+                top.extend([("_nDownloadCount", "Скачиваний"), ("_nViewCount", "Просмотров"), ("_nLikeCount", "Лайков")].iter().filter_map(|(f, l)| n(f).map(|x| (*l, x.to_string()))));
+                info_boxes(ui, &top);
                 ui.add_space(6.0);
-                ui.horizontal_wrapped(|ui| {
-                    if let Some(x) = v["_aSubmitter"]["_sName"].as_str() { stat(ui, "Автор", x.to_string()); }
-                    for (field, label) in [("_nDownloadCount", "Скачиваний"), ("_nViewCount", "Просмотров"), ("_nLikeCount", "Лайков")] {
-                        if let Some(x) = v[field].as_i64() { stat(ui, label, x.to_string()); }
-                    }
-                    for (field, label) in [("_tsDateAdded", "Опубликован"), ("_tsDateModified", "Изменён")] {
-                        if let Some(x) = v[field].as_i64() { stat(ui, label, ago(x)); }
-                    }
-                });
+                let dates: Vec<(&str, String)> = [("_tsDateAdded", "Опубликован"), ("_tsDateModified", "Изменён")].iter().filter_map(|(f, l)| n(f).map(|x| (*l, ago(x)))).collect();
+                info_boxes(ui, &dates);
                 ui.add_space(8.0);
-                if btn(ui, "На сайте ↗").clicked() {
-                    win::open(v["_sProfileUrl"].as_str().unwrap_or("https://gamebanana.com"));
-                }
                 ui.add_space(12.0);
                 ui.label(tb("Файлы", 17.0, TXT));
-                let files: Vec<(String, u64, String)> = v["_aFiles"].as_array().into_iter().flatten()
-                    .map(|f| (f["_sFile"].as_str().unwrap_or("").to_string(), f["_nFilesize"].as_u64().unwrap_or(0), f["_sDownloadUrl"].as_str().unwrap_or("").to_string()))
+                let files: Vec<browse::ModFile> = v["_aFiles"].as_array().into_iter().flatten()
+                    .map(browse::mod_file)
                     .collect();
-                let supported = |n: &str| [".zip", ".vpk", ".rar", ".7z"].iter().any(|x| n.to_lowercase().ends_with(x));
-                let ok: Vec<(String, u64, String)> = files.iter().filter(|f| supported(&f.0)).cloned().collect();
-                if let Some(s) = m.db.busy.get(&key) {
-                    ui.label(t(s.clone(), 13.0, MUT));
-                } else if ok.iter().any(|f| !installed(m, &key, &f.0)) && pill_btn(ui, "Установить", ACC, ONACC, 15.0, Vec2::new(22.0, 6.0)).clicked() {
-                    if ok.len() == 1 {
-                        get = Some(ok[0].clone());
-                    } else {
-                        m.db.pick = Some((kind.clone(), rid, title.to_string(), ok.clone(), vec![false; ok.len()]));
-                    }
-                }
                 for file in &files {
                     ui.horizontal(|ui| {
                         if !supported(&file.0) {
@@ -635,13 +958,9 @@ pub fn page_view(m: &mut Main, ui: &mut Ui) {
                             }
                         }
                         ui.label(t(format!("{}  ({:.1} МБ)", file.0, file.1 as f64 / 1048576.0), 13.5, TXT));
-                    });
-                }
-                if !images.is_empty() {
-                    ui.add_space(10.0);
-                    ui.horizontal_wrapped(|ui| {
-                        for p in &images {
-                            shot(ui, p, Vec2::new(336.0, 189.0));
+                        // у мода с вариантами каждый файл можно посмотреть отдельно
+                        if files.len() > 1 && model_category(v) && supported(&file.0) && btn(ui, "3D").clicked() {
+                            show = Some(file.clone());
                         }
                     });
                 }
@@ -665,17 +984,25 @@ pub fn page_view(m: &mut Main, ui: &mut Ui) {
                         Some(Ok(r)) if !original => r,
                         _ => &text,
                     };
-                    egui::Frame::new().fill(CARD).corner_radius(CornerRadius::same(12)).inner_margin(16).show(ui, |ui| {
-                        ui.set_width(ui.available_width().min(900.0));
+                    egui::Frame::new().fill(CARD).corner_radius(CornerRadius::same(6)).inner_margin(16).show(ui, |ui| {
+                        ui.set_width(ui.available_width());
                         rich_text(ui, shown);
+                    });
+                }
+                if !images.is_empty() {
+                    ui.add_space(12.0);
+                    ui.label(tb("Галерея", 17.0, TXT));
+                    egui::Frame::new().fill(CARD).corner_radius(CornerRadius::same(6)).inner_margin(12).show(ui, |ui| {
+                        ui.set_width(ui.available_width());
+                        gallery(ui, &images);
                     });
                 }
             });
     if let Some(p) = &mut m.db.open {
         p.original = original;
     }
-    if let Some(f) = get {
-        download(m, kind, rid, name, vec![f], vec![]);
+    if let Some(f) = show {
+        m.db.ask3d = Some((name.clone(), f));
     }
     if !del.is_empty() {
         let store = m.eng.store();
@@ -685,14 +1012,17 @@ pub fn page_view(m: &mut Main, ui: &mut Ui) {
         m.apply_mods();
     }
     pick_window(m, ui.ctx());
+    ask3d_window(m, ui.ctx());
     if close {
         m.db.open = None;
+        if m.view3d.as_ref().is_some_and(|v| v.item.is_empty()) {
+            m.view3d = None;
+        }
     }
 }
 
 pub fn tab_db(m: &mut Main, ui: &mut Ui) {
-    m.banner(ui, "Моды", "Каталог GameBanana для Deadlock. Выберите тип, категорию и героя, нажмите «Установить»: мод скачается, \
-включится в «Мои моды» и попадёт в игру после «Применить».");
+    m.banner(ui, "Моды", "Каталог GameBanana для Deadlock.");
     mod_tools(m, ui);
     if !m.db.started {
         m.db.started = true;
@@ -700,18 +1030,9 @@ pub fn tab_db(m: &mut Main, ui: &mut Ui) {
     }
     let mut again = false;
     ui.add_space(10.0);
-    let panel = egui::Frame::new().fill(CARD).corner_radius(CornerRadius::same(14)).inner_margin(10).show(ui, |ui| {
-        ui.set_width(ui.available_width());
-        again |= toolbar(&mut m.db, ui);
-    }).response.rect;
+    let panel = ui.scope(|ui| again |= toolbar(&mut m.db, ui)).response.rect;
     ui.add_space(4.0);
-    ui.horizontal_wrapped(|ui| {
-        if pill_btn(ui, "⟳ Обновить", CARD2, TXT, 13.0, Vec2::new(12.0, 4.0)).clicked() {
-            m.db.thumbs.retain(|_, v| v.is_some()); // не загрузившиеся картинки запросить снова
-            again = true;
-        }
-        ui.label(t(m.db.info.clone(), 13.0, MUT));
-    });
+    ui.label(t(m.db.info.clone(), 12.5, MUT));
     let recs = m.db.recs.clone();
     let tiles = m.db.view == "tiles";
     let n = if tiles { ((ui.available_width() / 262.0) as usize).max(1) } else { 1 };
@@ -748,15 +1069,18 @@ fn db_card(m: &mut Main, ui: &mut Ui, r: &Value, kind: &str, tile: bool) {
     let tile_resp = ui.scope_builder(egui::UiBuilder::new().id_salt(("card", rid)).sense(Sense::click()), |ui| {
     // выделяемый текст забирал бы щелчок у плитки
     ui.style_mut().interaction.selectable_labels = false;
-    egui::Frame::new().fill(CARD).corner_radius(CornerRadius::same(14)).inner_margin(12).show(ui, |ui| {
+    egui::Frame::new().fill(CARD).corner_radius(CornerRadius::same(6)).inner_margin(if tile { 0 } else { 12 }).show(ui, |ui| {
         ui.set_width(ui.available_width());
+        if tile {
+            return tile_card(m, ui, r, kind, rid, &name, &key, have, pic.as_deref());
+        }
         let body = |ui: &mut Ui| {
             let size = Vec2::new(230.0, 130.0);
             match &pic {
-                Some(p) => { ui.add(egui::Image::new(format!("file:///{p}")).fit_to_exact_size(size).corner_radius(12)); }
+                Some(p) => { ui.add(egui::Image::new(format!("file:///{p}")).fit_to_exact_size(size).corner_radius(6)); }
                 None => {
                     let (rc, _) = ui.allocate_exact_size(size, Sense::hover());
-                    ui.painter().rect_filled(rc, CornerRadius::same(12), CARD2);
+                    ui.painter().rect_filled(rc, CornerRadius::same(6), CARD2);
                 }
             }
         };
@@ -777,34 +1101,142 @@ fn db_card(m: &mut Main, ui: &mut Ui, r: &Value, kind: &str, tile: bool) {
                     None if have => ("Установлено ✓".into(), CARD2),
                     None => ("Установить".into(), ACC),
                 };
-                if pill_btn(ui, &label, fill, ONACC, 14.0, Vec2::new(if tile { 12.0 } else { 18.0 }, 5.0)).clicked() {
+                if pill_btn(ui, &label, fill, ONACC, 14.0, Vec2::new(18.0, 5.0)).clicked() {
                     install(m, kind.to_string(), rid, name.clone());
                 }
                 if let Some(au) = r["_aPreviewMedia"]["_aMetadata"]["_sAudioUrl"].as_str() {
-                    if pill_btn(ui, if tile { "▶" } else { "▶ Послушать" }, CARD2, TXT, 14.0, Vec2::new(10.0, 5.0)).clicked() {
+                    if pill_btn(ui, "▶ Послушать", CARD2, TXT, 14.0, Vec2::new(10.0, 5.0)).clicked() {
                         listen_url(m, au.to_string());
                     }
                 }
-                if pill_btn(ui, if tile { "↗" } else { "На сайте" }, CARD2, TXT, 14.0, Vec2::new(10.0, 5.0)).clicked() {
+                if pill_btn(ui, "На сайте", CARD2, TXT, 14.0, Vec2::new(10.0, 5.0)).clicked() {
                     win::open(r["_sProfileUrl"].as_str().unwrap_or("https://gamebanana.com"));
                 }
             });
         };
-        if tile {
+        ui.horizontal_top(|ui| {
             body(ui);
-            ui.add_space(8.0);
-            text(m, ui);
-        } else {
-            ui.horizontal_top(|ui| {
-                body(ui);
-                ui.add_space(14.0);
-                ui.vertical(|ui| text(m, ui));
-            });
-        }
+            ui.add_space(14.0);
+            ui.vertical(|ui| text(m, ui));
+        });
     });
     }).response.on_hover_cursor(egui::CursorIcon::PointingHand);
+    glow(ui, &tile_resp);
     if tile_resp.clicked() {
         open_page(m, kind.to_string(), rid, name.clone());
+    }
+}
+
+/// Часть картинки, которая заполняет рамку целиком: лишнее по краям обрезается поровну.
+fn cover_uv(img: Vec2, frame: Vec2) -> egui::Rect {
+    let k = (frame.x / frame.y) / (img.x / img.y);
+    let shown = if k < 1.0 { Vec2::new(k, 1.0) } else { Vec2::new(1.0, 1.0 / k) };
+    egui::Rect::from_center_size(egui::pos2(0.5, 0.5), shown)
+}
+
+/// Картинка во всю рамку со скруглёнными верхними углами.
+fn paint_cover(ui: &Ui, rc: egui::Rect, path: &str, r: CornerRadius) {
+    let mut img = egui::Image::new(format!("file:///{path}")).corner_radius(r);
+    if let Some(s) = img.load_for_size(ui.ctx(), rc.size()).ok().and_then(|x| x.size()) {
+        img = img.uv(cover_uv(s, rc.size()));
+    }
+    img.paint_at(ui, rc);
+}
+
+#[derive(Clone, Copy)]
+enum Icon { Download, Done, Link, Play }
+
+/// Квадратная кнопка с нарисованным значком: все одного размера, толщины линий и рамки.
+fn icon_btn(ui: &mut Ui, icon: Icon, tip: &str) -> egui::Response {
+    let (r, resp) = ui.allocate_exact_size(Vec2::splat(32.0), Sense::click());
+    let resp = resp.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text(crate::i18n::tr(tip));
+    let p = ui.painter();
+    p.rect(r, CornerRadius::same(4), if resp.hovered() { CARD2 } else { egui::Color32::TRANSPARENT }, egui::Stroke::new(1.0, if resp.hovered() { GLOW } else { LINE }), egui::StrokeKind::Inside);
+    let pen = egui::Stroke::new(1.6, if matches!(icon, Icon::Done) { ACCT } else { TXT });
+    let at = |x: f32, y: f32| r.center() + Vec2::new(x, y);
+    let line = |pts: &[(f32, f32)]| {
+        p.add(egui::Shape::line(pts.iter().map(|&(x, y)| at(x, y)).collect(), pen));
+    };
+    match icon {
+        Icon::Download => {
+            line(&[(0.0, -7.0), (0.0, 2.0)]);
+            line(&[(-4.0, -2.0), (0.0, 2.0), (4.0, -2.0)]);
+            line(&[(-7.0, 3.0), (-7.0, 7.0), (7.0, 7.0), (7.0, 3.0)]);
+        }
+        Icon::Done => line(&[(-6.0, 0.0), (-2.0, 5.0), (7.0, -5.0)]),
+        Icon::Link => {
+            line(&[(-2.0, -5.0), (-6.0, -5.0), (-6.0, 6.0), (5.0, 6.0), (5.0, 2.0)]);
+            line(&[(1.0, -6.0), (6.0, -6.0), (6.0, -1.0)]);
+            line(&[(6.0, -6.0), (-1.0, 1.0)]);
+        }
+        Icon::Play => line(&[(-4.0, -6.0), (6.0, 0.0), (-4.0, 6.0), (-4.0, -6.0)]),
+    }
+    resp
+}
+
+/// Карточка каталога плиткой, как в Deadlock Mod Manager: картинка во всю ширину, имя, автор, цифры, кнопки справа снизу.
+fn tile_card(m: &mut Main, ui: &mut Ui, r: &Value, kind: &str, rid: i64, name: &str, key: &str, have: bool, pic: Option<&str>) {
+    let w = ui.available_width();
+    let (rc, _) = ui.allocate_exact_size(Vec2::new(w, w * 0.82), Sense::hover());
+    let top = CornerRadius { nw: 6, ne: 6, sw: 0, se: 0 };
+    ui.painter().rect_filled(rc, top, CARD2);
+    if let Some(p) = pic {
+        paint_cover(ui, rc, p, top);
+    }
+    if r["_bIsObsolete"].as_bool() == Some(true) {
+        let g = ui.painter().layout_no_wrap(crate::i18n::tr("Устарел"), font(12.0), BAD);
+        let at = rc.right_bottom() - g.size() - Vec2::new(12.0, 10.0);
+        ui.painter().rect_filled(egui::Rect::from_min_size(at, g.size()).expand2(Vec2::new(6.0, 3.0)), CornerRadius::same(4), CARD);
+        ui.painter().galley(at, g, BAD);
+    }
+    egui::Frame::new().inner_margin(12).show(ui, |ui| {
+        ui.set_width(ui.available_width());
+        ui.add(egui::Label::new(tb(name, 16.0, TXT)).truncate());
+        let by = r["_aSubmitter"]["_sName"].as_str().unwrap_or("");
+        ui.add(egui::Label::new(t(format!("автор {by}"), 13.0, MUT)).truncate());
+        ui.add_space(6.0);
+        let n = |f: &str| r[f].as_i64().unwrap_or(0);
+        ui.label(t(format!("👁 {}    ♥ {}", n("_nViewCount"), n("_nLikeCount")), 12.5, MUT));
+        ui.horizontal(|ui| {
+            let busy = m.db.busy.get(key).cloned();
+            match &busy {
+                Some(s) => ui.add(egui::Label::new(t(s.clone(), 12.5, ACCT)).truncate()),
+                None => ui.label(t(format!("📅 {}", ago(n("_tsDateAdded"))), 12.5, MUT)),
+            };
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                let tip = if have { "Установлено ✓" } else { "Установить" };
+                if icon_btn(ui, if have { Icon::Done } else { Icon::Download }, tip).clicked() && busy.is_none() {
+                    install(m, kind.to_string(), rid, name.to_string());
+                }
+                if icon_btn(ui, Icon::Link, "На сайте").clicked() {
+                    win::open(r["_sProfileUrl"].as_str().unwrap_or("https://gamebanana.com"));
+                }
+                if let Some(au) = r["_aPreviewMedia"]["_aMetadata"]["_sAudioUrl"].as_str() {
+                    if icon_btn(ui, Icon::Play, "▶ Послушать").clicked() {
+                        listen_url(m, au.to_string());
+                    }
+                }
+            });
+        });
+    });
+}
+
+#[test]
+fn cover_uv_crops_evenly() {
+    let wide = cover_uv(Vec2::new(200.0, 100.0), Vec2::new(100.0, 100.0));
+    assert_eq!((wide.min.x, wide.max.x, wide.min.y, wide.max.y), (0.25, 0.75, 0.0, 1.0));
+    let tall = cover_uv(Vec2::new(100.0, 200.0), Vec2::new(100.0, 100.0));
+    assert_eq!((tall.min.x, tall.max.x, tall.min.y, tall.max.y), (0.0, 1.0, 0.25, 0.75));
+}
+
+/// Крупная галочка: стандартную на тёмной карточке не видно.
+fn tick(ui: &mut Ui, on: bool) {
+    let (r, _) = ui.allocate_exact_size(Vec2::splat(24.0), Sense::hover());
+    let p = ui.painter();
+    p.rect(r, CornerRadius::same(4), if on { ACC } else { BG }, egui::Stroke::new(1.5, if on { ACCT } else { MUT }), egui::StrokeKind::Inside);
+    if on {
+        let c = r.center();
+        p.add(egui::Shape::line(vec![c + Vec2::new(-6.0, 0.0), c + Vec2::new(-2.0, 4.5), c + Vec2::new(6.0, -4.5)], egui::Stroke::new(2.4, ONACC)));
     }
 }
 
@@ -813,34 +1245,83 @@ fn pick_window(m: &mut Main, ctx: &egui::Context) {
     let Some((kind, rid, name, files, mut on)) = m.db.pick.clone() else { return };
     let key = format!("{kind}/{rid}");
     let have: Vec<bool> = files.iter().map(|f| installed(m, &key, &f.0)).collect();
-    let mut open = true;
-    let mut go = false;
-    egui::Window::new("Какой файл поставить?").collapsible(false).resizable(false).open(&mut open).anchor(egui::Align2::CENTER_CENTER, Vec2::ZERO).show(ctx, |ui| {
-        ui.label(tb(format!("В «{name}» несколько файлов. Отметьте нужные:"), 15.0, TXT));
-        ui.add_space(6.0);
-        for ((f, on), have) in files.iter().zip(&mut on).zip(&have) {
-            let mark = if *have { "  ✓" } else { "" };
-            let label = t(format!("{}  ({:.1} МБ){mark}", f.0, f.1 as f64 / 1048576.0), 15.0, TXT);
-            if ui.add_enabled(!*have, egui::RadioButton::new(*on, label)).clicked() {
-                *on = !*on;
+    let mb = |b: u64| format!("{:.1} МБ", b as f64 / 1048576.0);
+    let (mut go, mut close) = (false, false);
+    let frame = Frame::new().fill(CARD).stroke(egui::Stroke::new(1.0, LINE)).corner_radius(CornerRadius::same(6)).inner_margin(20);
+    let shown = egui::Modal::new(egui::Id::new("vasu_pick")).backdrop_color(egui::Color32::from_black_alpha(190)).frame(frame).show(ctx, |ui| {
+        ui.set_width(560.0);
+        // клик по тексту должен отмечать строку, а не выделять буквы
+        ui.style_mut().interaction.selectable_labels = false;
+        ui.label(tb("Выберите файлы", 20.0, TXT));
+        ui.add(egui::Label::new(t(format!("«{name}»: файлов {}. Отметьте, какие поставить.", files.len()), 13.0, MUT)).wrap());
+        ui.add_space(10.0);
+        Frame::new().stroke(egui::Stroke::new(1.0, LINE)).corner_radius(CornerRadius::same(4)).inner_margin(Margin::symmetric(12, 8)).show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            let free = have.iter().filter(|h| !**h).count();
+            let marked = on.iter().filter(|x| **x).count();
+            let all = free > 0 && marked == free;
+            let head = ui.horizontal(|ui| {
+                ui.set_width(ui.available_width());
+                tick(ui, all);
+                ui.label(tb("Выбрать всё", 14.0, TXT));
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| ui.label(t(format!("{marked}/{free}"), 13.0, MUT)));
+            }).response.interact(Sense::click()).on_hover_cursor(egui::CursorIcon::PointingHand);
+            if head.clicked() {
+                for (o, h) in on.iter_mut().zip(&have) {
+                    *o = !all && !*h;
+                }
             }
-        }
-        ui.add_space(6.0);
-        if pill_btn(ui, "Скачать отмеченные", ACC, ONACC, 14.0, Vec2::new(16.0, 6.0)).clicked() {
-            go = on.contains(&true);
-        }
+            egui::ScrollArea::vertical().max_height(340.0).show(ui, |ui| {
+                ui.set_width(ui.available_width());
+                for ((f, on), have) in files.iter().zip(&mut on).zip(&have) {
+                    ui.separator();
+                    // нажимается вся строка: по маленькой галочке попадать неудобно
+                    let row = ui.horizontal(|ui| {
+                        ui.set_width(ui.available_width());
+                        tick(ui, *on || *have);
+                        ui.vertical(|ui| {
+                            ui.add(egui::Label::new(tb(&f.0, 13.5, TXT)).truncate());
+                            if !f.3.is_empty() {
+                                ui.add(egui::Label::new(t(f.3.as_str(), 12.5, MUT)).wrap());
+                            }
+                            let mut info = vec![mb(f.1)];
+                            if f.4 > 0 { info.push(format!("Обновлён {}", ago(f.4))); }
+                            if *have { info.push("Установлено ✓".into()); }
+                            ui.label(t(info.join("   "), 12.0, MUT));
+                        });
+                    }).response;
+                    if !*have {
+                        glow(ui, &row);
+                    }
+                    if !*have && row.interact(Sense::click()).on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
+                        *on = !*on;
+                    }
+                }
+            });
+        });
+        ui.add_space(12.0);
+        ui.horizontal(|ui| {
+            let total: u64 = files.iter().zip(&on).filter(|x| *x.1).map(|x| x.0 .1).sum();
+            ui.label(t(format!("Всего: {}", mb(total)), 13.0, MUT));
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                let any = on.contains(&true);
+                // обе кнопки одного размера
+                let size = Vec2::new(200.0, 36.0);
+                ui.add_enabled_ui(any, |ui| go = ui.add(egui::Button::new(t("Скачать отмеченные", 14.0, ONACC)).fill(ACC).corner_radius(CornerRadius::same(4)).min_size(size)).clicked());
+                close = add_flat(ui, flat("Отмена", false).min_size(size)).clicked();
+            });
+        });
     });
     if go {
         m.db.pick = None;
         let chosen = files.into_iter().zip(on).filter(|x| x.1).map(|x| x.0).collect();
         download(m, kind, rid, name, chosen, vec![]);
-    } else if !open {
+    } else if close || shown.should_close() {
         m.db.pick = None;
     } else if let Some(p) = &mut m.db.pick {
         p.4 = on;
     }
 }
-
 // ---- «Установленные» ----
 
 /// Набор VASU+ живёт во вкладке «EMVASU mods» (свои по имени, вшитые чужие по странице GameBanana), остальное в «Мои моды».
@@ -874,46 +1355,55 @@ fn item_images(e: &Value) -> Vec<String> {
     imgs
 }
 
-fn short(s: &str, n: usize) -> String {
-    if s.chars().count() > n { s.chars().take(n).collect::<String>() + "…" } else { s.to_string() }
-}
-
-/// Плитка: картинка, переключатель (если есть), имя, начало описания. Возвращает (открыть, новое значение тумблера).
+/// Плитка того же вида, что в каталоге: картинка во всю ширину, имя, строка описания, внизу тумблер и метка.
+/// Возвращает (открыть, новое значение тумблера, удалить).
 fn tile(ui: &mut Ui, w: f32, img: Option<&str>, title: &str, text: &str, tag: &str, status: &str, on: Option<bool>, del: bool) -> (bool, Option<bool>, bool) {
-    let (rect, resp) = ui.allocate_exact_size(Vec2::new(w, 268.0), Sense::click());
+    let h = (w * 0.5).round();
+    let (rect, resp) = ui.allocate_exact_size(Vec2::new(w, h + 98.0), Sense::click());
     let resp = resp.on_hover_cursor(egui::CursorIcon::PointingHand);
-    ui.painter().rect_filled(rect, CornerRadius::same(14), if resp.hovered() { hex(0x261e23) } else { CARD });
-    let inner = rect.shrink2(Vec2::new(14.0, 12.0));
+    ui.painter().rect_filled(rect, CornerRadius::same(6), if resp.hovered() { hex(0x261e23) } else { CARD });
+    // рамка снаружи, чтобы картинка её не закрывала
+    if resp.contains_pointer() {
+        ui.painter().rect_stroke(rect, CornerRadius::same(6), egui::Stroke::new(1.5, GLOW), egui::StrokeKind::Outside);
+    }
+    let pic = egui::Rect::from_min_size(rect.min, Vec2::new(w, h));
+    let top = CornerRadius { nw: 6, ne: 6, sw: 0, se: 0 };
+    ui.painter().rect_filled(pic, top, CARD2);
+    match img {
+        Some(p) => paint_cover(ui, pic, p, top),
+        None => { ui.painter().text(pic.center(), egui::Align2::CENTER_CENTER, icon_for(title), font(30.0), ACCT); }
+    }
+    let inner = egui::Rect::from_min_max(pic.left_bottom(), rect.max).shrink2(Vec2::new(10.0, 6.0));
     let mut c = ui.new_child(egui::UiBuilder::new().max_rect(inner).layout(Layout::top_down(Align::Min)));
     c.set_clip_rect(inner.intersect(ui.clip_rect()));
-    match img {
-        Some(p) => { c.add(egui::Image::new(format!("file:///{p}")).fit_to_exact_size(Vec2::new(inner.width(), 118.0)).corner_radius(10)); }
-        None => {
-            let (r, _) = c.allocate_exact_size(Vec2::new(inner.width(), 118.0), Sense::hover());
-            c.painter().rect_filled(r, CornerRadius::same(10), CARD2);
-            c.painter().text(r.center(), egui::Align2::CENTER_CENTER, icon_for(title), font(34.0), ACCT);
-        }
-    }
-    c.add_space(6.0);
     let (mut newv, mut trash) = (None, false);
+    c.add(egui::Label::new(tb(title, 15.0, TXT)).truncate());
+    c.add(egui::Label::new(t(text.replace('\n', " "), 12.5, MUT)).truncate());
+    c.add_space(4.0);
     c.horizontal(|ui| {
         let mut v = on.unwrap_or(false);
-        if on.is_some() {
-            if switch_hint(ui, &mut v, "Включено: после включения мод сразу ставится в игру.\nВыключено: из игры убирается.") {
-                newv = Some(v);
-            }
+        if on.is_some() && switch_hint(ui, &mut v, "Включено: после включения мод сразу ставится в игру.\nВыключено: из игры убирается.") {
+            newv = Some(v);
         }
-        ui.label(tb(status, 12.0, if on == Some(true) || (on.is_none() && !status.starts_with("Выкл")) { ACCT } else { MUT }));
         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
             if del {
                 trash = pill_btn(ui, "🗑", CARD2, BAD, 13.0, Vec2::new(7.0, 3.0)).on_hover_text(crate::i18n::tr("Удалить мод")).clicked();
             }
             badge(ui, tag, "acc");
+            // остаток строки: длинный статус обрезается, а не наезжает на метку
+            ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
+                // «включён/выключено» уже показывает тумблер: словами только то, чего по нему не видно
+                if on.is_none() || status.starts_with("Включён: ") {
+                    ui.add(egui::Label::new(tb(status, 12.0, if status.starts_with("Выкл") { MUT } else { ACCT })).truncate());
+                }
+            });
         });
     });
-    c.add(egui::Label::new(tb(title, 15.0, TXT)).truncate());
-    c.add(egui::Label::new(t(short(text, 110), 12.5, MUT)).wrap());
     (resp.clicked() && !trash, newv, trash)
+}
+fn own_image(k: &str) -> Option<String> {
+    let f = match k { "vin" => "iz_0.jpg", "haze" => "hz_0.jpg", "venator" => "vn_0.jpg", "violet" => "vt_0.jpg", "snow" => "sn_0.jpg", "theme" => "theme_1.png", _ => return None };
+    Some(format!("{}/modimg/{f}", engine::lib())).filter(|p| std::path::Path::new(p).is_file())
 }
 
 /// `emv`: плитки вкладки «EMVASU mods» вместо «Мои моды».
@@ -951,9 +1441,8 @@ pub fn my_tiles(m: &mut Main, ui: &mut Ui, emv: bool) {
             entries.push(Entry::Item(e.clone()));
         }
     }
-    let cols = ((ui.available_width() / 280.0) as usize).max(1);
+    let cols = ((ui.available_width() / 220.0) as usize).max(1);
     let w = ((ui.available_width() - 12.0 * (cols - 1) as f32 - 4.0) / cols as f32).floor();
-    let lib = engine::lib();
     let mut open: Option<String> = None;
     let mut page: Option<(String, String)> = None;
     let mut untitled: Vec<String> = vec![];
@@ -964,16 +1453,16 @@ pub fn my_tiles(m: &mut Main, ui: &mut Ui, emv: bool) {
         for (i, en) in entries.iter().enumerate() {
             match en {
                 Entry::Own(k) => {
-                    let (title, text, badge, on, img) = match *k {
-                        "vin" => ("Виндикта", "Скин Makiatto, винтовка Izanagi's Burden, звуки выстрелов, перезарядки и ульты, прицел.", "Скин + звук + HUD", m.s("vin") != "off", Some(format!("{lib}/modimg/iz_0.jpg"))),
-                        "haze" => ("Хейза", "Скин и озвучка Kafka (Honkai Star Rail).", "Скин + звук", m.b("mod.haze") || m.b("mod.haze.voice"), Some(format!("{lib}/modimg/hz_0.jpg"))),
-                        "venator" => ("Венатор", "Скин Viscount Quinn, Vampire Venator.", "Скин", m.b("mod.venator"), Some(format!("{lib}/modimg/vn_0.jpg"))),
-                        "violet" => ("Виолет", "Tiger Slide Brush: тигр вместо кисти в скольжении.", "Скин", m.b("mod.violet"), Some(format!("{lib}/modimg/vt_0.jpg"))),
-                        "snow" => ("No Snowfall", "Убирает падающий снег. Снег на земле остаётся.", "Эффект", m.b("snow.off"), Some(format!("{lib}/modimg/sn_0.jpg"))),
-                        "theme" => ("Custom HUD colors", "Свои цвета патронов, дуг стамины и кругов способностей. По умолчанию мягкие розовые.", "HUD", m.b("theme"), Some(format!("{lib}/modimg/theme_1.png"))),
-                        _ => ("Голосовые напоминания", "Голос заранее говорит, что скоро появится на карте. Озвучка Deadlock for Dummies.", "Звук", m.b("voice"), None),
+                    let (title, text, badge, on) = match *k {
+                        "vin" => ("Виндикта", "Скин Makiatto, винтовка Izanagi's Burden, звуки выстрелов, перезарядки и ульты, прицел.", "Скин + звук + HUD", m.s("vin") != "off"),
+                        "haze" => ("Хейза", "Скин и озвучка Kafka (Honkai Star Rail).", "Скин + звук", m.b("mod.haze") || m.b("mod.haze.voice")),
+                        "venator" => ("Венатор", "Скин Viscount Quinn, Vampire Venator.", "Скин", m.b("mod.venator")),
+                        "violet" => ("Виолет", "Tiger Slide Brush: тигр вместо кисти в скольжении.", "Скин", m.b("mod.violet")),
+                        "snow" => ("No Snowfall", "Убирает падающий снег. Снег на земле остаётся.", "Эффект", m.b("snow.off")),
+                        "theme" => ("Custom HUD colors", "Свои цвета патронов, дуг стамины и кругов способностей. По умолчанию мягкие розовые.", "HUD", m.b("theme")),
+                        _ => ("Голосовые напоминания", "Голос заранее говорит, что скоро появится на карте. Озвучка Deadlock for Dummies.", "Звук", m.b("voice")),
                     };
-                    let img = img.filter(|p| std::path::Path::new(p).is_file());
+                    let img = own_image(k);
                     let missing = skip.iter().any(|s| s == k);
                     let (status, sw) = if missing { ("Не установлен: нажмите", None) } else { (if on { "Включён" } else { "Выключено" }, Some(on)) };
                     let (o, nv, _) = tile(ui, w, img.as_deref(), title, text, badge, status, sw, false);
@@ -1111,6 +1600,7 @@ fn item_controls(m: &mut Main, ui: &mut Ui, e: &Value, with_name: bool) {
     }
     let warn = warn.trim().to_string();
     let (mut on, mut toggled, mut part, mut delete) = (mods::enabled(e), false, None, false);
+    let look = look_of(m, e);
     ui.horizontal(|ui| {
         toggled = switch_hint(ui, &mut on, "Включён: мод ставится в игру сразу.\nВыключен: мод остаётся в списке, но из игры убирается.");
         ui.label(tb(if on { "Включён" } else { "Выключено" }, 12.0, if on { ACCT } else { MUT }));
@@ -1132,6 +1622,9 @@ fn item_controls(m: &mut Main, ui: &mut Ui, e: &Value, with_name: bool) {
             }
         }
         ui.label(t(format!("pak{:02}", mods::slot(e)), 12.0, MUT));
+        if let Some(look) = look {
+            ui.label(t(look, 12.0, ACCT));
+        }
         if pill_btn(ui, "Удалить", CARD2, BAD, 13.0, Vec2::new(10.0, 4.0)).clicked() {
             delete = true;
         }
@@ -1190,14 +1683,14 @@ pub fn detail_view(m: &mut Main, ui: &mut Ui) {
         if pill_btn(ui, "← Назад", CARD2, TXT, 14.0, Vec2::new(16.0, 6.0)).clicked() || esc {
             close = true;
         }
-        ui.label(tb(&title, 20.0, TXT));
-        if builtin && pill_btn(ui, "Применить", ACC, ONACC, 14.0, Vec2::new(16.0, 6.0)).clicked() {
-            m.apply_builtin();
-        }
     });
     ui.add_space(8.0);
             egui::ScrollArea::vertical().id_salt(&key).auto_shrink([false, false]).show(ui, |ui| {
                 ui.set_width(ui.available_width() - 20.0);
+                let cover = if builtin { own_image(&key[4..]) } else { item_images(&items[0]).into_iter().next() };
+                let sub = if builtin { "EMVASU mods" } else { mods::s(&items[0], "kind") };
+                hero(ui, cover.as_deref(), &title, if key == "own:snow" { "Эффект" } else { sub });
+                ui.add_space(8.0);
                 if builtin {
                     match &key[4..] {
                         "vin" => crate::tabs::vin_cards(m, ui),
@@ -1220,12 +1713,13 @@ pub fn detail_view(m: &mut Main, ui: &mut Ui) {
                 }
                 let grp = key.starts_with("grp:");
                 for e in &items {
-                    Frame::new().fill(CARD).corner_radius(CornerRadius::same(12)).inner_margin(Margin::symmetric(12, 8)).show(ui, |ui| {
+                    Frame::new().fill(CARD).corner_radius(CornerRadius::same(6)).inner_margin(Margin::symmetric(12, 8)).show(ui, |ui| {
                         ui.set_width(ui.available_width());
                         item_controls(m, ui, e, grp);
                     });
                     ui.add_space(4.0);
                 }
+                view_block(m, ui, &key);
             });
     if close {
         m.detail = None;

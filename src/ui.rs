@@ -18,6 +18,8 @@ pub const GOOD: Color32 = hex(0x62e3a6);
 pub const WARN: Color32 = hex(0xffc569);
 pub const BAD: Color32 = hex(0xff6b81);
 pub const ONACC: Color32 = Color32::WHITE;
+/// Свечение под курсором, как в Deadlock Mod Manager, только в нашем розовом.
+pub const GLOW: Color32 = hex(0xf3bcd9);
 
 pub fn font(size: f32) -> FontId {
     FontId::new(size, FontFamily::Proportional)
@@ -44,7 +46,11 @@ pub fn setup_fonts(ctx: &egui::Context) {
     let w = std::env::var("WINDIR").unwrap_or("C:/Windows".into());
     let mut add = |name: &str, file: &str| {
         if let Some(d) = load(&format!("{w}/Fonts/{file}")) {
-            f.font_data.insert(name.into(), egui::FontData::from_owned(d).into());
+            let mut data = egui::FontData::from_owned(d);
+            if name.starts_with("segoe") {
+                data.tweak.y_offset_factor = -0.06; // иначе надписи в кнопках сидят ниже середины
+            }
+            f.font_data.insert(name.into(), data.into());
             true
         } else {
             false
@@ -86,25 +92,35 @@ pub fn setup_fonts(ctx: &egui::Context) {
     });
 }
 
+/// Розовая рамка вокруг того, на что наведён курсор.
+pub fn glow(ui: &Ui, r: &egui::Response) {
+    if r.contains_pointer() {
+        ui.painter().rect_stroke(r.rect, CornerRadius::same(4), Stroke::new(1.5, GLOW), egui::StrokeKind::Inside);
+    }
+}
+
 /// Скруглённая плашка-кнопка.
 pub fn pill_btn(ui: &mut Ui, text: &str, fill: Color32, fg: Color32, size: f32, pad: Vec2) -> egui::Response {
-    let b = egui::Button::new(t(text, size, fg)).fill(fill).corner_radius(CornerRadius::same(255)).stroke(Stroke::NONE)
+    let b = egui::Button::new(t(text, size, fg)).fill(fill).corner_radius(CornerRadius::same(4)).stroke(Stroke::NONE)
         .min_size(Vec2::new(0.0, size + 2.0 * pad.y));
     let r = ui.scope(|ui| {
         ui.spacing_mut().button_padding = pad;
         ui.add(b)
     }).inner;
+    glow(ui, &r);
     r.on_hover_cursor(egui::CursorIcon::PointingHand)
 }
 pub fn btn(ui: &mut Ui, text: &str) -> egui::Response {
     pill_btn(ui, text, CARD2, TXT, 13.0, Vec2::new(10.0, 4.0))
 }
 pub fn big_btn(ui: &mut Ui, text: &str, fill: Color32, fg: Color32) -> egui::Response {
-    let b = egui::Button::new(tb(text, 17.0, fg)).fill(fill).corner_radius(CornerRadius::same(14)).stroke(Stroke::NONE);
-    ui.scope(|ui| {
+    let b = egui::Button::new(tb(text, 17.0, fg)).fill(fill).corner_radius(CornerRadius::same(4)).stroke(Stroke::NONE);
+    let r = ui.scope(|ui| {
         ui.spacing_mut().button_padding = Vec2::new(26.0, 9.0);
         ui.add(b)
-    }).inner.on_hover_cursor(egui::CursorIcon::PointingHand)
+    }).inner;
+    glow(ui, &r);
+    r.on_hover_cursor(egui::CursorIcon::PointingHand)
 }
 
 /// Переключатель как в Python-версии: малиновая капсула с белым кружком.
@@ -129,6 +145,9 @@ pub fn switch_hint(ui: &mut Ui, on: &mut bool, hint: &str) -> bool {
     p.rect_filled(rect.shrink(2.0), CornerRadius::same(11), c);
     let x = egui::lerp(rect.left() + 13.0..=rect.right() - 13.0, k);
     p.circle_filled(egui::pos2(x, rect.center().y), 9.0, Color32::WHITE);
+    if r.hovered() {
+        p.rect_stroke(rect.shrink(1.0), CornerRadius::same(12), Stroke::new(1.5, GLOW), egui::StrokeKind::Inside);
+    }
     changed
 }
 
@@ -156,8 +175,10 @@ pub fn seg(ui: &mut Ui, cur: &mut String, opts: &[(&str, &str)]) -> bool {
 /// Плашка-переключатель для длинных списков.
 pub fn chip(ui: &mut Ui, text: &str, on: &mut bool, width: f32) -> bool {
     let b = egui::Button::new(t(text, 13.0, if *on { ONACC } else { MUT })).fill(if *on { ACC } else { CARD2 })
-        .corner_radius(CornerRadius::same(255)).stroke(Stroke::NONE).min_size(Vec2::new(width, 28.0));
-    if ui.add(b).on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
+        .corner_radius(CornerRadius::same(4)).stroke(Stroke::NONE).min_size(Vec2::new(width, 28.0));
+    let r = ui.add(b);
+    glow(ui, &r);
+    if r.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
         *on = !*on;
         return true;
     }
@@ -171,7 +192,7 @@ pub fn badge(ui: &mut Ui, text: &str, kind: &str) {
         "acc" => (ONACC, ACC),
         _ => (MUT, CARD2),
     };
-    Frame::new().fill(back).corner_radius(CornerRadius::same(255)).inner_margin(Margin::symmetric(8, 1)).show(ui, |ui| {
+    Frame::new().fill(back).corner_radius(CornerRadius::same(4)).inner_margin(Margin::symmetric(8, 1)).show(ui, |ui| {
         ui.label(tb(text, 12.0, fg));
     });
 }
@@ -227,14 +248,14 @@ impl<'a> Card<'a> {
     pub fn show(self, ui: &mut Ui, mut f: impl FnMut(&mut Ui, bool)) {
         ui.add_space(4.0);
         ui.horizontal(|ui| {
-            Frame::new().fill(CARD).corner_radius(CornerRadius::same(14)).inner_margin(Margin::symmetric(14, 10)).show(ui, |ui| {
+            Frame::new().fill(CARD).corner_radius(CornerRadius::same(6)).inner_margin(Margin::symmetric(14, 10)).show(ui, |ui| {
                 ui.set_width(ui.available_width());
                 ui.vertical(|ui| {
                 ui.with_layout(Layout::right_to_left(Align::Min), |ui| {
                     f(ui, true);
                     ui.with_layout(Layout::top_down(Align::Min), |ui| {
                         ui.horizontal_wrapped(|ui| {
-                            Frame::new().fill(CARD2).corner_radius(CornerRadius::same(6)).inner_margin(Margin::symmetric(6, 1)).show(ui, |ui| {
+                            Frame::new().fill(CARD2).corner_radius(CornerRadius::same(4)).inner_margin(Margin::symmetric(6, 1)).show(ui, |ui| {
                                 ui.label(t(icon_for(self.title), 14.0, ACCT));
                             });
                             ui.label(tb(self.title, 16.0, TXT));
@@ -303,7 +324,7 @@ pub fn zoom(ctx: &egui::Context, path: &str) {
 }
 
 pub fn shot(ui: &mut egui::Ui, path: &str, size: egui::Vec2) {
-    let img = egui::Image::new(format!("file:///{path}")).fit_to_exact_size(size).corner_radius(12).sense(egui::Sense::click());
+    let img = egui::Image::new(format!("file:///{path}")).fit_to_exact_size(size).corner_radius(6).sense(egui::Sense::click());
     if ui.add(img).on_hover_cursor(egui::CursorIcon::ZoomIn).clicked() {
         zoom(ui.ctx(), path);
     }

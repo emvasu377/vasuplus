@@ -46,15 +46,40 @@ fn un7z(src: &str, dir: &str) -> Result<Vec<String>, String> {
     Ok(vpks)
 }
 
+/// Запасная распаковка rar: только .vpk, имя без пути из архива, контрольные суммы проверяет библиотека.
+fn unrar_own(src: &str, dir: &str) -> Result<Vec<String>, String> {
+    let data = fs::read(src).map_err(|e| e.to_string())?;
+    let archive = rar_codec::Archive::open(&data).map_err(|e| e.to_string())?;
+    let mut vpks: Vec<String> = vec![];
+    for entry in archive.entries() {
+        let name = entry.name.rsplit(['/', '\\', ':']).next().unwrap_or_default();
+        if !name.to_lowercase().ends_with(".vpk") {
+            continue;
+        }
+        // отдельная папка на файл: одинаковые имена и недописанное после tar не мешают
+        let d = format!("{dir}/own{}", vpks.len());
+        fs::create_dir_all(&d).map_err(|e| e.to_string())?;
+        let p = format!("{d}/{name}");
+        fs::write(&p, archive.extract(entry).map_err(|e| e.to_string())?).map_err(|e| e.to_string())?;
+        vpks.push(p);
+    }
+    if vpks.is_empty() {
+        return Err("в архиве нет .vpk".into());
+    }
+    vpks.sort();
+    Ok(vpks)
+}
+
 /// Распаковывает rar в dir и возвращает пути всех .vpk внутри.
 fn unrar(src: &str, dir: &str) -> Result<Vec<String>, String> {
     use std::os::windows::process::CommandExt;
     let tar = format!("{}/System32/tar.exe", std::env::var("SystemRoot").unwrap_or("C:/Windows".into()));
     let out = std::process::Command::new(tar).args(["-xf", src, "-C", dir]).creation_flags(0x0800_0000).output().map_err(|e| format!("не распаковать rar: {e}"))?;
     if !out.status.success() {
-        return Err(format!("не распаковать rar: {}", String::from_utf8_lossy(&out.stderr).trim()));
-    }
-    let (mut dirs, mut vpks) = (vec![std::path::PathBuf::from(dir)], Vec::new());
+        // tar из Windows 10 портит часть больших RAR5 — тогда распаковываем сами
+        return std::panic::catch_unwind(|| unrar_own(src, dir)).unwrap_or_else(|_| Err("файл повреждён".into()))
+            .map_err(|e| format!("не распаковать rar: {e}"));
+    }    let (mut dirs, mut vpks) = (vec![std::path::PathBuf::from(dir)], Vec::new());
     while let Some(d) = dirs.pop() {
         for e in fs::read_dir(d).map_err(|e| e.to_string())?.flatten() {
             let p = e.path();
@@ -70,6 +95,35 @@ fn unrar(src: &str, dir: &str) -> Result<Vec<String>, String> {
     }
     vpks.sort();
     Ok(vpks)
+}
+
+/// Достаёт .vpk из скачанного файла в пустую папку dir, ничего не устанавливая (для 3D-просмотра).
+pub fn unpack(src: &str, dir: &str) -> Result<Vec<String>, String> {
+    let err = |e: std::io::Error| e.to_string();
+    let mut f = fs::File::open(src).map_err(err)?;
+    let mut magic = [0u8; 4];
+    let _ = std::io::Read::read(&mut f, &mut magic);
+    if magic == [b'7', b'z', 0xBC, 0xAF] {
+        return un7z(src, dir);
+    }
+    if &magic == b"Rar!" {
+        return unrar(src, dir);
+    }
+    let Ok(mut z) = zip::ZipArchive::new(f) else {
+        return Ok(vec![src.to_string()]);
+    };
+    let names: Vec<String> = z.file_names().filter_map(|n| n.ok().map(|n| n.to_string())).filter(|n| n.to_lowercase().ends_with(".vpk")).collect();
+    let mut out = Vec::new();
+    for (i, n) in names.iter().enumerate() {
+        let mut zf = z.by_name(n).map_err(|e| e.to_string())?;
+        let p = format!("{dir}/{i}.vpk");
+        std::io::copy(&mut zf, &mut fs::File::create(&p).map_err(err)?).map_err(err)?;
+        out.push(p);
+    }
+    if out.is_empty() {
+        return Err("в архиве нет .vpk".into());
+    }
+    Ok(out)
 }
 
 fn hero_name(k: &str) -> Option<&'static str> {
@@ -428,5 +482,21 @@ mod t {
         st.build(&items, &b, &format!("{d}/o.vpk"), true).unwrap();
         assert_eq!(vpk::read(&format!("{d}/o.vpk")).unwrap().keys().cloned().collect::<Vec<_>>(), vec!["panorama/p.vxml_c"]);
         let _ = fs::remove_dir_all(&d);
+    }
+}
+
+#[cfg(test)]
+mod rar_test {
+    /// Большой rar, который tar не берёт: VASU_TEST_RAR=файл VASU_TEST_OUT=папка cargo test -- --ignored big_rar
+    #[test]
+    #[ignore]
+    fn big_rar() {
+        let dir = format!("{}/rar_test", std::env::var("VASU_TEST_OUT").unwrap());
+        std::fs::create_dir_all(&dir).unwrap();
+        let vpks = super::unrar(&std::env::var("VASU_TEST_RAR").unwrap(), &dir).unwrap();
+        println!("{vpks:?}");
+        for v in vpks {
+            println!("{v}: {} файлов, суммы сошлись", crate::vpk::read(&v).unwrap().len());
+        }
     }
 }

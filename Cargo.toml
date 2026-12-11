@@ -1,7 +1,8 @@
 [package]
 name = "vasu"
-version = "1.2.1"
+version = "1.3.0"
 edition = "2021"
+license = "GPL-3.0-only"
 description = "VASU+: установка оптимизаций и модов Deadlock"
 
 [[bin]]
@@ -11,6 +12,8 @@ path = "src/main.rs"
 [dependencies]
 eframe = { version = "0.38", default-features = false, features = ["glow", "default_fonts"] }
 egui = "0.38"
+source2-model = { path = "vendor/source2-model" }
+rar-codec = "=0.2.2"
 egui_extras ={ version = "0.38", features = ["image", "file"] }
 image = { version = "0.25", default-features = false, features = ["png", "jpeg", "webp", "gif"] }
 ureq = { version = "3", features = ["json"] }

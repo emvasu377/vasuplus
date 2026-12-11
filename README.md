@@ -135,3 +135,13 @@ The exe includes these mods by other authors, unchanged, under CC BY-NC-ND 4.0: 
 ```
 
 Скрипт собирает программу и дописывает `lib` в конец exe в виде zip-архива. Для разработки удобно запускать `cargo run --release`, указав в переменной окружения `VASU_APP` папку с `lib`.
+
+## Лицензия
+
+VASU+ распространяется под [GPL-3.0](LICENSE).
+
+3D-просмотр читает модели кодом из [Deadlock Mod Manager](https://github.com/deadlock-mod-manager/deadlock-mod-manager) (Stormix, GPL-3.0, коммит e941d48): `vendor/source2-model` и `vendor/vpk-parser`. В них добавлено чтение старого формата KV3, открыта одна функция и убрана сборка cdylib. `source2-model` основан на [ValveResourceFormat](https://github.com/ValveResourceFormat/ValveResourceFormat) (MIT).
+
+Часть больших RAR-архивов Windows распаковывает с ошибками, для них используется [rar-codec](https://github.com/danalec/rgx) (Apache-2.0).
+
+Вшитые чужие моды под GPL не переходят: у них остаются свои лицензии.

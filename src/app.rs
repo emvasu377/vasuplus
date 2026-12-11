@@ -73,6 +73,8 @@ pub struct Main {
     asked: bool,
     /// открытое окно мода: own:vin, item:<id>, grp:<группа>
     pub detail: Option<String>,
+    /// окно 3D-просмотра мода
+    pub view3d: Option<crate::view3d::View>,
     /// (версия, ссылка на exe, размер), если на GitHub вышла новее
     update: Option<(String, String, u64)>,
     /// идёт установка заново после обновления игры: в конце сообщить об этом
@@ -170,7 +172,7 @@ impl Main {
         }
         let tex = Tex { side_logo: blended(ctx, 176, SIDE, 1.0), wordmark: wordmark(ctx) };
         let mut m = Main { eng, sel, tab: 0, busy: false, status: String::new(), prog: 0.0, tx, rx, running, tex, bufs: HashMap::new(),
-            db: db::Db::default(), mods_ver: 0, conf: HashMap::new(), conf_ver: u64::MAX, ctx: ctx.clone(), asked: false, detail: None, update: None, repairing: false, benching: false };
+            db: db::Db::default(), mods_ver: 0, conf: HashMap::new(), conf_ver: u64::MAX, ctx: ctx.clone(), asked: false, detail: None, view3d: None, update: None, repairing: false, benching: false };
         {
             let (tx, ctx) = (m.tx.clone(), ctx.clone());
             std::thread::spawn(move || {
@@ -666,6 +668,7 @@ impl Main {
         }
         self.header(root);
         egui::Panel::left("side").exact_size(190.0).resizable(false).frame(egui::Frame::new().fill(SIDE).inner_margin(Margin::symmetric(8, 6))).show(root, |ui| self.side(ui));
+        egui::Panel::bottom("actions").frame(egui::Frame::new().fill(SIDE).inner_margin(Margin::symmetric(18, 8))).show(root, |ui| self.actions(ui));
         egui::CentralPanel::default().frame(egui::Frame::new().fill(BG).inner_margin(Margin { left: 18, right: 8, top: 0, bottom: 0 })).show(root, |ui| {
             if self.db.page_open(self.tab) {
                 db::page_view(self, ui);
@@ -778,42 +781,6 @@ impl Main {
                     ui.label(tb(format!("{:+.1}% 1% low", l * 100.0), 15.0, GOOD));
                 });
             });
-            // как в Deadlock Mod Manager: компактные плашки в одной строке с кнопками окна, слева от «—»
-            let strip = egui::Rect::from_min_max(egui::pos2(rect.left() + 540.0, rect.top()), egui::pos2(rect.right() - 138.0 - 14.0, rect.top() + 34.0));
-            let (busy, on) = (self.busy, self.game_on());
-            let (p, pc) = self.pending();
-            let ready = p.starts_with("Готово") && !busy && !on;
-            let (mut apply, mut go) = (false, false);
-            ui.scope_builder(egui::UiBuilder::new().max_rect(strip).layout(Layout::right_to_left(Align::Center)), |ui| {
-                ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Extend);
-                ui.spacing_mut().item_spacing.x = 8.0;
-                // цветной текст шрифтом VASU+ на тёмной подложке того же оттенка
-                let chip = |ui: &mut Ui, text: &str, fg: Color32, bg: Color32| {
-                    ui.scope(|ui| {
-                        ui.spacing_mut().button_padding = Vec2::new(14.0, 5.0);
-                        ui.add(egui::Button::new(tb(text, 14.0, fg)).fill(bg).stroke(egui::Stroke::NONE).corner_radius(CornerRadius::same(10)))
-                    }).inner.on_hover_cursor(egui::CursorIcon::PointingHand)
-                };
-                // залитая кнопка напоминает, что выбор ещё не в игре
-                let (label, fg, bg) = if busy { ("Идёт установка…", MUT, CARD2) } else if pc == WARN { ("Применить", ONACC, ACC) } else { ("Применить", ACCT, Color32::TRANSPARENT) };
-                apply = chip(ui, label, fg, bg).clicked() && !busy;
-                if on && !busy {
-                    chip(ui, "● Игра запущена", WARN, hex(0x2b2314));
-                } else if ready {
-                    go = chip(ui, "▶ Запустить Deadlock", GOOD, Color32::TRANSPARENT).clicked();
-                }
-                if !busy && !on && self.eng.game.is_some() {
-                    ui.add_space(6.0);
-                    ui.label(t(if ready { "Готово" } else { &p }, 12.0, if ready { GOOD } else { pc }));
-                }
-            });
-            if apply {
-                self.apply();
-            }
-            if go {
-                use std::os::windows::process::CommandExt;
-                let _ = std::process::Command::new("cmd").args(["/C", "start", "", "steam://rungameid/1422450"]).creation_flags(0x08000000).spawn();
-            }
             if self.busy && self.prog > 0.0 {
                 let r = egui::Rect::from_min_size(egui::pos2(rect.left(), rect.bottom() - 3.0), Vec2::new(rect.width() * self.prog.min(1.0), 3.0));
                 ui.painter().rect_filled(r, 0.0, ACC);
@@ -821,15 +788,48 @@ impl Main {
         });
     }
 
+    /// Нижняя полоса: «Применить» и «Запустить Deadlock» всегда на виду, слева кнопки открытого мода.
+    fn actions(&mut self, ui: &mut Ui) {
+        let (busy, on) = (self.busy, self.game_on());
+        let (p, pc) = self.pending();
+        let ready = p.starts_with("Готово") && !busy && !on;
+        let (mut apply, mut go) = (false, false);
+        let pad = Vec2::new(22.0, 6.0);
+        ui.horizontal(|ui| {
+            db::page_bar(self, ui);
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                if on && !busy {
+                    pill_btn(ui, "● Игра запущена", hex(0x2b2314), WARN, 15.0, pad);
+                } else {
+                    go = pill_btn(ui, "▶ Запустить Deadlock", CARD2, GOOD, 15.0, pad).clicked();
+                }
+                // залитая кнопка напоминает, что выбор ещё не в игре
+                let (label, fill, fg) = if busy { ("Идёт установка…", CARD2, MUT) } else if pc == WARN { ("Применить", ACC, ONACC) } else { ("Применить", CARD2, ACCT) };
+                apply = pill_btn(ui, label, fill, fg, 15.0, pad).clicked() && !busy;
+                if !busy && !on && self.eng.game.is_some() {
+                    ui.add_space(6.0);
+                    ui.label(t(if ready { "Готово" } else { &p }, 12.0, if ready { GOOD } else { pc }));
+                }
+            });
+        });
+        if apply {
+            self.apply();
+        }
+        if go {
+            use std::os::windows::process::CommandExt;
+            let _ = std::process::Command::new("cmd").args(["/C", "start", "", "steam://rungameid/1422450"]).creation_flags(0x08000000).spawn();
+        }
+    }
     fn side(&mut self, ui: &mut Ui) {
         ui.add_space(4.0);
         for (i, (name, ic)) in TABS.iter().enumerate() {
             let on = self.tab == i;
             let (r, resp) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 42.0), Sense::click());
-            if on || resp.hovered() {
-                ui.painter().rect_filled(r, CornerRadius::same(14), if on { CARD } else { hex(0x140e12) });
+            let hot = resp.hovered();
+            if on || hot {
+                ui.painter().rect_filled(r, CornerRadius::same(4), if hot { GLOW } else { CARD });
             }
-            ui.painter().text(r.left_center() + Vec2::new(18.0, 0.0), egui::Align2::LEFT_CENTER, format!("{ic}   {}", tr(name)), font(16.0), if on { ACCT } else { MUT });
+            nav_text(ui, r, ic, name, if hot { BG } else if on { ACCT } else { MUT });
             if resp.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
                 self.tab = i;
                 self.detail = None; // открытый мод принадлежит прежней вкладке
@@ -839,18 +839,18 @@ impl Main {
         // «Проверить»: слетело ли поставленное после обновления игры
         let (r, resp) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 42.0), Sense::click());
         if resp.hovered() {
-            ui.painter().rect_filled(r, CornerRadius::same(14), CARD2);
+            ui.painter().rect_filled(r, CornerRadius::same(4), GLOW);
         }
-        ui.painter().text(r.left_center() + Vec2::new(18.0, 0.0), egui::Align2::LEFT_CENTER, tr("⟳   Проверить моды"), font(16.0), if resp.hovered() { ACCT } else { MUT });
+        nav_text(ui, r, "⟳", "Проверить моды", if resp.hovered() { BG } else { MUT });
         if resp.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text(tr("Проверяет, не слетели ли моды и настройки после обновления игры, и ставит их заново.")).clicked() {
             self.check();
         }
         // «Сбросить» под вкладками: при наведении предупреждение, при нажатии подтверждение
         let (r, resp) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 42.0), Sense::click());
         if resp.hovered() {
-            ui.painter().rect_filled(r, CornerRadius::same(14), hex(0x2a1418));
+            ui.painter().rect_filled(r, CornerRadius::same(4), BAD);
         }
-        ui.painter().text(r.left_center() + Vec2::new(18.0, 0.0), egui::Align2::LEFT_CENTER, tr("↺   Сбросить"), font(16.0), if resp.hovered() { BAD } else { MUT });
+        nav_text(ui, r, "↺", "Сбросить", if resp.hovered() { BG } else { MUT });
         let resp = resp.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_ui(|ui| {
             ui.label(tb("⚠ Внимание", 14.0, WARN));
             ui.label(t(RESET_HINT, 13.0, TXT));
@@ -934,7 +934,7 @@ impl Main {
         let mut run = None;
         egui::Modal::new(egui::Id::new("vasu_dlg"))
             .backdrop_color(Color32::from_black_alpha(170))
-            .frame(egui::Frame::new().fill(CARD).stroke(egui::Stroke::new(1.0, ACC)).corner_radius(CornerRadius::same(16)).inner_margin(22))
+            .frame(egui::Frame::new().fill(CARD).stroke(egui::Stroke::new(1.0, ACC)).corner_radius(CornerRadius::same(6)).inner_margin(22))
             .show(ctx, |ui| {
                 ui.set_width(440.0);
                 ui.label(tb(&title, 18.0, if act.is_some() { WARN } else { ACCT }));
@@ -1008,4 +1008,10 @@ pub fn grid(ui: &Ui, n: usize, max: f32) -> (usize, f32) {
     let cols = if n == 4 { 2 } else { n.clamp(1, 3) };
     let w = ((ui.available_width() - 12.0 * cols as f32) / cols as f32).floor();
     (cols, w.clamp(120.0, max))
+}
+
+/// Пункт меню: значки разной ширины стоят по центру своей колонки, названия в одну линию.
+fn nav_text(ui: &Ui, r: egui::Rect, icon: &str, name: &str, c: Color32) {
+    ui.painter().text(r.left_center() + Vec2::new(24.0, 0.0), egui::Align2::CENTER_CENTER, icon, font(16.0), c);
+    ui.painter().text(r.left_center() + Vec2::new(44.0, 0.0), egui::Align2::LEFT_CENTER, tr(name), font(16.0), c);
 }
