@@ -372,6 +372,13 @@ pub fn tab_damage(m: &mut Main, ui: &mut Ui) {
 
 pub fn tab_mine(m: &mut Main, ui: &mut Ui) {
     m.banner(ui, "Мои моды", "Всё, что скачано во вкладке «Моды» и добавлено вручную.");
+    if crate::db::can_import(m) {
+        if big_btn(ui, "⇄ Перенести мои моды из Mod Manager", ACC, ONACC).clicked() {
+            crate::db::sync_addons(m, true, true);
+        }
+        ui.label(t("Одно нажатие: моды появятся в этом списке, а если что-то надо исправить, приложение предложит.", 12.5, MUT));
+        ui.add_space(8.0);
+    }
     crate::db::my_tiles(m, ui, false);
 }
 

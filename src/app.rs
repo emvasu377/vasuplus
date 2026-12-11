@@ -129,6 +129,7 @@ impl Main {
                 sel.insert(k, v);
             }
         }
+        voice_all_on(&mut sel);
         for id in engine::skipped() {
             match id.as_str() {
                 "vin" => { sel.insert("vin".into(), "off".into()); }
@@ -190,11 +191,8 @@ impl Main {
         if m.exclude("opt.brighterlighting") {
             m.save_sel();
         }
-        // чужие паки в addons сразу становятся модами приложения (в песочнице разработки не трогаем)
-        // и только после первого «Применить»: сам запуск программы в папке игры ничего не трогает
-        if std::env::var("MYLOCK_DATA").is_err() && m.eng.state.get("applied").is_some() {
-            db::adopt_foreign(&mut m);
-        }
+        // моды из addons (в том числе от Deadlock Mod Manager) сами появляются в «Моих модах»
+        db::sync_addons(&mut m, false, true);
         m
     }
 
@@ -245,6 +243,9 @@ impl Main {
     }
     pub fn set(&mut self, k: &str, v: impl Into<Value>) {
         self.sel.insert(k.into(), v.into());
+        if k == "voice" {
+            voice_all_on(&mut self.sel);
+        }
         self.exclude(k);
         self.changed(k);
     }
@@ -833,6 +834,9 @@ impl Main {
             if resp.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
                 self.tab = i;
                 self.detail = None; // открытый мод принадлежит прежней вкладке
+                if i == 2 {
+                    db::sync_addons(self, false, false);
+                }
             }
             ui.add_space(2.0);
         }
@@ -860,6 +864,20 @@ impl Main {
                 msg_err("Deadlock запущен. Закройте игру и нажмите «Сбросить» снова.");
             } else {
                 ask("Сбросить всё?", RESET_HINT, Act::Reset);
+            }
+        }
+        // перенос из Mod Manager виден с любой вкладки и пропадает, когда переносить нечего
+        if db::can_import(self) {
+            let (r, resp) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 36.0), Sense::click());
+            let hot = resp.hovered();
+            if hot {
+                ui.painter().rect_filled(r, CornerRadius::same(4), GLOW);
+            } else {
+                ui.painter().rect_stroke(r, CornerRadius::same(4), egui::Stroke::new(1.0, ACC), egui::StrokeKind::Inside);
+            }
+            nav_text(ui, r, "⇄", "Из Mod Manager", if hot { BG } else { ACCT });
+            if resp.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text(tr("Перенести мои моды из Mod Manager")).clicked() {
+                db::sync_addons(self, true, true);
             }
         }
         // логотип чуть выше нижнего края; оценка прироста FPS живёт в шапке
@@ -908,6 +926,7 @@ pub enum Act {
     Delete(Vec<String>),
     Bench,
     Mode(&'static str),
+    FixConflicts,
 }
 /// Окно внутри приложения: (заголовок, текст, действие; None — просто «Понятно»).
 static DLG: std::sync::Mutex<Option<(String, String, Option<Act>)>> = std::sync::Mutex::new(None);
@@ -915,6 +934,18 @@ static DLG: std::sync::Mutex<Option<(String, String, Option<Act>)>> = std::sync:
 /// Системное окно: только для экрана установки, где окна приложения ещё нет.
 pub fn sys_err(text: &str) {
     rfd::MessageDialog::new().set_title("VASU+").set_level(rfd::MessageLevel::Error).set_description(tr(text)).show();
+}
+/// Напоминания включены, а все четыре выключены — молчало бы всё: включаем сразу все.
+fn voice_all_on(sel: &mut engine::Sel) {
+    if engine::b(sel, "voice") && engine::VOICE.iter().all(|(t, ..)| !engine::b(sel, &format!("voice.{t}"))) {
+        for (t, ..) in engine::VOICE {
+            sel.insert(format!("voice.{t}"), true.into());
+        }
+    }
+}
+
+pub fn dlg_open() -> bool {
+    DLG.lock().unwrap().is_some()
 }
 pub fn msg_err(text: &str) {
     *DLG.lock().unwrap() = Some(("Ошибка".into(), text.into(), None));
@@ -963,6 +994,10 @@ impl Main {
             Some(Act::Delete(ids)) => crate::db::delete_items(self, &ids),
             Some(Act::Bench) => self.bench(),
             Some(Act::Mode(m)) => self.set("hud.mode", m),
+            Some(Act::FixConflicts) => {
+                self.eng.state["autofix"] = true.into();
+                self.apply_mods();
+            }
             None => {}
         }
     }

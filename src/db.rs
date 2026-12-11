@@ -284,7 +284,7 @@ fn mod_tools(m: &mut Main, ui: &mut Ui) {
             import_pick(m);
         }
         if add_flat(ui, flat("Забрать из addons…", false)).clicked() {
-            import_adopt(m);
+            sync_addons(m, true, true);
         }
         if add_flat(ui, flat("Проверить конфликты", false)).clicked() {
             m.mods_ver += 1;
@@ -1783,12 +1783,75 @@ fn warn_problems(m: &mut Main, ids: &[String]) {
     msg_info(&format!("{text}Мод установлен, но у него есть проблема: он делит файлы с другими модами.\n{}\n\n{fix}", lines.join("\n")));
 }
 
-fn import_adopt(m: &mut Main) {
-    if adopt_foreign(m) == 0 {
-        msg_info("Чужих модов в addons нет: всё уже в приложении.");
-    }
+/// Кнопка переноса нужна, только пока стоит Deadlock Mod Manager и в addons лежит то, что ещё не перенесено.
+pub fn can_import(m: &Main) -> bool {
+    // сам менеджер на компьютере или его список в addons
+    let installed = std::env::var("APPDATA").is_ok_and(|a| std::path::Path::new(&a).join("dev.stormix.deadlock-mod-manager").exists());
+    m.eng.game.is_some() && (installed || std::path::Path::new(&format!("{}/.dmm.json", m.eng.addons)).exists()) && !foreign(m).is_empty()
 }
 
+/// Файлы модов в addons, которые поставило не приложение.
+fn foreign(m: &Main) -> Vec<String> {
+    let own: HashSet<String> = m.eng.owned().keys().filter_map(|k| k.parse::<i64>().ok()).map(|k| format!("pak{k:02}_dir.vpk")).collect();
+    let mut cand: Vec<String> = std::fs::read_dir(&m.eng.addons).map(|rd| rd.flatten().filter_map(|d| d.file_name().into_string().ok()).collect()).unwrap_or_default();
+    cand.retain(|f| f.ends_with("_dir.vpk") && !own.contains(f));
+    cand.sort();
+    cand
+}
+/// Моды из addons сами появляются в «Моих модах» и возвращаются в игру; если есть общие файлы — говорим и чиним.
+/// loud: нажали кнопку, отвечаем всегда. check_all: искать проблемы, даже когда нового не нашлось.
+pub fn sync_addons(m: &mut Main, loud: bool, check_all: bool) {
+    // в песочнице разработки сами ничего не трогаем
+    if !loud && std::env::var("MYLOCK_DATA").is_ok() {
+        return;
+    }
+    if m.eng.game.is_none() || crate::engine::game_running() {
+        if loud {
+            msg_err(if m.eng.game.is_none() { "Папка Deadlock не найдена. Нажмите на надпись под логотипом, чтобы указать её." } else { "Deadlock запущен. Закройте игру и нажмите кнопку снова." });
+        }
+        return;
+    }
+    let n = adopt_foreign(m);
+    if loud {
+        // после переноса сразу показываем, что получилось
+        m.tab = 2;
+        m.detail = None;
+    }
+    // оригиналы уехали в резервные — моды сразу кладём обратно уже под приложением
+    if n > 0 {
+        m.apply_mods();
+    }
+    let auto = m.eng.autofix();
+    // окно с ошибкой переноса не затираем
+    if crate::app::dlg_open() || (n == 0 && !loud && (!check_all || auto)) {
+        return;
+    }
+    let store = m.eng.store();
+    let (mut seen, mut lines) = (std::collections::BTreeSet::new(), vec![]);
+    for e in m.eng.items().iter().filter(|e| mods::enabled(e)) {
+        let name = mods::s(e, "name").to_string();
+        for (who, files, _) in store.conflicts(m.eng.items(), e, &m.eng.addons) {
+            let mut pair = [name.clone(), who.clone()];
+            pair.sort();
+            if seen.insert(pair) {
+                lines.push(format!("• «{name}» и «{who}»: общих файлов {files}"));
+            }
+        }
+    }
+    let head = if n > 0 { format!("Перенесено модов: {n}. Они в «Моих модах».") } else { "Все моды уже в «Моих модах».".to_string() };
+    if lines.len() > 8 {
+        let rest = lines.len() - 8;
+        lines.truncate(8);
+        lines.push(format!("…и ещё {rest}"));
+    }
+    if lines.is_empty() {
+        msg_info(&format!("{head}\n\nПроблем не найдено."));
+    } else if auto {
+        msg_info(&format!("{head}\n\nУ модов были общие файлы, автоисправление их уберёт:\n{}", lines.join("\n")));
+    } else {
+        crate::app::ask("Нужен фикс", &format!("{head}\n\nМоды мешают друг другу:\n{}\n\nИсправить сейчас?", lines.join("\n")), crate::app::Act::FixConflicts);
+    }
+}
 /// Все паки в addons, которые поставило не приложение (руками, Deadlock Mod Manager, старые слоты), переносим в приложение:
 /// оригинал уходит в резервные, мод появляется в списке с переключателем. Включён, если игра его грузила. Возвращает число перенесённых.
 pub fn adopt_foreign(m: &mut Main) -> usize {
@@ -1808,12 +1871,9 @@ pub fn adopt_foreign(m: &mut Main) -> usize {
             }
         }
     }
+    let cand = foreign(m);
     let owned = m.eng.owned();
-    let own: HashSet<String> = owned.keys().filter_map(|k| k.parse::<i64>().ok()).map(|k| format!("pak{k:02}_dir.vpk")).collect();
     let live = regex::Regex::new(r"^pak\d\d_dir\.vpk$").unwrap();
-    let mut cand: Vec<String> = std::fs::read_dir(&addons).map(|rd| rd.flatten().filter_map(|d| d.file_name().into_string().ok()).collect()).unwrap_or_default();
-    cand.retain(|f| f.ends_with("_dir.vpk") && !own.contains(f));
-    cand.sort();
     let mut n = 0;
     for f in cand {
         let src = format!("{addons}/{f}");

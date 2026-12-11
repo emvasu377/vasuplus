@@ -86,6 +86,21 @@ pub fn tr(s: &str) -> String {
 
 /// Куски строк, которые собираются через format!.
 const FRAG: &[(&str, &str)] = &[
+    ("Одно нажатие: моды появятся в этом списке, а если что-то надо исправить, приложение предложит.", "One click: your mods show up in this list, and if something needs fixing the app will offer it."),
+    ("Перенести мои моды из Mod Manager", "Move my mods from Mod Manager"),
+    ("Из Mod Manager", "From Mod Manager"),
+    ("Перенесено модов: ", "Mods moved: "),
+    (". Они в «Моих модах».", ". They are in My mods."),
+    ("Все моды уже в «Моих модах».", "All mods are already in My mods."),
+    ("Проблем не найдено.", "No problems found."),
+    ("У модов были общие файлы, автоисправление их уберёт:", "Some mods shared files, auto-fix will remove the overlap:"),
+    ("Моды мешают друг другу:", "Mods get in each other's way:"),
+    ("Исправить сейчас?", "Fix it now?"),
+    ("Нужен фикс", "Fix needed"),
+    ("»: общих файлов ", "\": shared files "),
+    ("» и «", "\" and \""),
+    ("…и ещё ", "…and more: "),
+    ("Deadlock запущен. Закройте игру и нажмите кнопку снова.", "Deadlock is running. Close the game and press the button again."),
     ("сменить папку", "change folder"),
     ("Обновить до ", "Update to "),
     ("не удалось обновить: ", "update failed: "),

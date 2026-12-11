@@ -1085,7 +1085,7 @@ impl Engine {
             let vin = st(sel, "vin") != "off" && !(b(sel, "vin.zoom.std") && st(sel, "vin.scope") == "std");
             let fov = if b(sel, "fov.auto") { 1.75 } else { f(sel, "fov").max(1.75) };
             let zoom = if b(sel, "vin.zoom.std") { 3.5 } else { f(sel, "vin.zoom") };
-            let key = format!("hud12|{vin}|{fov}|{zoom}|{cols:?}|{game_stamp:?}|{ru}|{mode}|{size}|{still}|{}|{crc}|{theme}|{voice}|{:?}|{lead}|{:?}|{}", hudfile.unwrap_or("None"), if voice { trig.clone() } else { vec![] }, want,
+            let key = format!("hud14|{vin}|{fov}|{zoom}|{cols:?}|{game_stamp:?}|{ru}|{mode}|{size}|{still}|{}|{crc}|{theme}|{voice}|{:?}|{lead}|{:?}|{}", hudfile.unwrap_or("None"), if voice { trig.clone() } else { vec![] }, want,
                               self.libsig(&["theme_pink.vpk", "voice_hud.vpk"]));
             let lib = lib.clone();
             let trig = trig.clone();
@@ -1105,7 +1105,7 @@ impl Engine {
                     let mut v = vpk::read(&format!("{lib}/voice_hud.vpk"))?;
                     let k = "panorama/scripts/timer_audio.vjs_c";
                     let d = v.get(k).ok_or("нет скрипта озвучки")?.clone();
-                    v.insert(k.into(), voice_script(&d, &trig, lead)?);
+                    v.insert(k.into(), voice_script(&d, lead)?);
                     files.extend(v);
                 }
                 let k = "panorama/styles/hudpp_menu.vcss_c";
@@ -1121,6 +1121,9 @@ impl Engine {
                         colors_tab(&mut files, &cols)?;
                     }
                     camera_tab(&mut files, fov, zoom, vin)?;
+                    if voice {
+                        voice_menu(&mut files, &trig)?;
+                    }
                 }
                 vpk::write(dst, &files)
             }), if hudfile.is_some() { "HUD++ и тема".into() } else { "Custom HUD colors".into() }));
@@ -2038,21 +2041,98 @@ fn hud_patch(data: &[u8], want: &[(String, bool)]) -> R<Vec<u8>> {
     })
 }
 
-fn voice_script(data: &[u8], trig: &[(i64, bool)], lead: i64) -> R<Vec<u8>> {
+/// В скрипте все четыре напоминания: какие молчат, решают переключатели в ESC-меню (классы на HUD).
+fn voice_script(data: &[u8], lead: i64) -> R<Vec<u8>> {
     vres::edit_data(data, |src| {
-        let ent: Vec<String> = VOICE.iter().zip(trig).filter(|(_, t)| t.1).map(|((t, ev, _), _)| format!("    {}: \"{ev}\"", (t - lead).max(1))).collect();
-        let block = if ent.is_empty() { "var TRIGGERS = {};".to_string() } else { format!("var TRIGGERS = {{\n{}\n}};", ent.join(",\n")) };
+        let ent: Vec<String> = VOICE.iter().map(|(t, ev, _)| format!("    {}: \"{ev}\"", (t - lead).max(1))).collect();
         let re = Regex::new(r"(?s)var TRIGGERS = \{.*?\};").unwrap();
         if !re.is_match(&src) {
             return Err("в скрипте озвучки не нашёлся список TRIGGERS".into());
         }
-        Ok(re.replacen(&src, 1, regex::NoExpand(&block)).into_owned())
+        let src = re.replacen(&src, 1, regex::NoExpand(&format!("var TRIGGERS = {{\n{}\n}};", ent.join(",\n")))).into_owned();
+        let src = swap(src, "if (enabled) PlayTriggerSound(", "if (enabled && !HudppMuted(TRIGGERS[key])) PlayTriggerSound(")?;
+        Ok(src + r#"
+function HudppMuted(name) {
+    var p = $.GetContextPanel();
+    while (p.GetParent()) p = p.GetParent();
+    var h = p.BHasClass("HudppHud") ? p : p.FindChildrenWithClassTraverse("HudppHud")[0];
+    return !!h && (h.BHasClass("HudppNoVoice") || h.BHasClass("HudppNoV" + name.split("_")[1]));
+}
+"#)
     })
 }
 
+/// Вкладка «Тайминги» в ESC-меню: напоминания включаются и выключаются прямо в игре.
+fn voice_menu(files: &mut vpk::Files, trig: &[(i64, bool)]) -> R<()> {
+    let mut script = |name: &str, f: &dyn Fn(String) -> R<String>| -> R<()> {
+        let k = format!("panorama/scripts/{name}.vjs_c");
+        let d = vres::edit_data(files.get(&k).ok_or_else(|| format!("в HUD++ нет {name}"))?, f)?;
+        files.insert(k, d);
+        Ok(())
+    };
+    // ключи «выключено»: vNo0200 и т.д., номер из имени звука
+    let ids: Vec<&str> = VOICE.iter().map(|(_, ev, _)| ev.split('_').nth(1).unwrap_or_default()).collect();
+    script("hudpp_settings", &|s| {
+        let off: String = ids.iter().zip(trig).map(|(id, t)| format!(" vNo{id}: {},", !t.1)).collect();
+        let cls: String = ids.iter().map(|id| format!(" vNo{id}: \"HudppNoV{id}\",")).collect();
+        let s = swap(s, "var DEFAULTS = {", &format!("var DEFAULTS = {{\n    vNoAll: false,{off}"))?;
+        swap(s, "var TOGGLES = {", &format!("var TOGGLES = {{ vNoAll: \"HudppNoVoice\",{cls}"))
+    })?;
+    // строки английские, как во всём меню: русские берутся из словаря RU, и переключатель RU/EN их меняет
+    script("hudpp_menu", &|s| {
+        let en = ["2:00 Small camps", "3:00 Boxes and statues", "5:00 Bridge buff, near troopers", "8:00 Sinners, large camps"];
+        let rows: String = ids.iter().zip(en).map(|(id, en)| format!("[\"vNo{id}\", \"{en}\"], ")).collect();
+        let words: String = VOICE.iter().zip(en).map(|((_, _, ru), en)| format!(" \"{en}\": \"{ru}\",")).collect();
+        let tip = "A voice tells you ahead of time what is about to appear on the map.";
+        let s = swap(s, "var RU = {", &format!("var RU = {{ \"Timings\": \"Тайминги\", \"Voice Reminders\": \"Голосовые напоминания\", \"All Reminders\": \"Все напоминания\", \"Reset timings\": \"Сбросить тайминги\", \"{tip}\": \"Голос заранее говорит, что скоро появится на карте.\",{words}"))?;
+        let s = swap(s, "[\"fov\", \"FOV\"]", "[\"fov\", \"FOV\"], [\"vo\", \"Timings\"]")?;
+        let s = swap(s, "t[0] === \"fov\" || ", "t[0] === \"fov\" || t[0] === \"vo\" || ")?;
+        let s = swap(s, "var RESET = {", "var RESET = { vo: \"Reset timings\",")?;
+        let s = swap(s, "var t = /", "var t = /^vNo/.test(k) ? \"vo\" : /")?;
+        let s = swap(s, "fov: fovTab", "fov: fovTab, vo: voiceTab")?;
+        swap(s, "function hudTab(parent) {", &format!(r#"function voiceTab(parent) {{
+    var sec = section(parent, "Voice Reminders");
+    [["vNoAll", "All Reminders"], {rows}].forEach(function (r) {{
+      toggleRow(sec, {{ key: r[0], invert: true, title: r[1], desc: "{tip}" }});
+    }});
+  }}
+
+  function hudTab(parent) {{"#))
+    })?;
+    // седьмая вкладка не влезает в ряд: сжимаем отступы
+    let k = "panorama/styles/hudpp_menu.vcss_c";
+    let d = style_patch(files.get(k).ok_or("в HUD++ нет стиля hudpp_menu")?, "
+.HudppTab_vo .HudppBodyVo { visibility: visible; }
+.HudppTabs { padding: 0px 8px; }
+.HudppTab { padding: 9px 6px 7px 6px; }
+.HudppRu .HudppTab { padding: 9px 6px 7px 6px; }
+.HudppRu .HudppTabLabel { font-size: 13px; }
+")?;
+    files.insert(k.into(), d);
+    Ok(())
+}
 #[cfg(test)]
 mod t {
     use super::*;
+    /// на настоящем HUD++: VASU_TEST_MOD=hud.vpk VASU_TEST_OUT=папка cargo test -- --ignored voice_in_game
+    #[test]
+    #[ignore]
+    fn voice_in_game() {
+        let out = std::env::var("VASU_TEST_OUT").unwrap();
+        let mut files = vpk::read(&std::env::var("VASU_TEST_MOD").unwrap()).unwrap();
+        menu_ru(&mut files, true).unwrap();
+        damage_tab(&mut files, 0, 100, false).unwrap();
+        camera_tab(&mut files, 1.75, 1.35, true).unwrap();
+        voice_menu(&mut files, &[(120, true), (180, false), (300, true), (480, true)]).unwrap();
+        let mut v = vpk::read("lib/voice_hud.vpk").unwrap();
+        let k = "panorama/scripts/timer_audio.vjs_c";
+        v.insert(k.into(), voice_script(&v[k], 20).unwrap());
+        files.extend(v);
+        for name in ["hudpp_menu", "hudpp_settings", "timer_audio"] {
+            let d = vres::blocks(&files[&format!("panorama/scripts/{name}.vjs_c")]).into_iter().find(|(k, _)| k == "DATA").unwrap().1;
+            std::fs::write(format!("{out}/{name}.js"), &d[6..]).unwrap();
+        }
+    }
     #[test]
     fn menu_patch_updates_crc() {
         let src = vres::container(&[0u8; 16], &[("DATA".into(), b"\0\0\0\0\0\0a{}".to_vec())]);
