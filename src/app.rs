@@ -193,6 +193,14 @@ impl Main {
         }
         // моды из addons (в том числе от Deadlock Mod Manager) сами появляются в «Моих модах»
         db::sync_addons(&mut m, false, true);
+        // после обновления один раз показываем, что нового; закрывается кнопкой или Esc
+        let ver = env!("CARGO_PKG_VERSION");
+        if m.eng.state["seen_ver"].as_str() != Some(ver) {
+            let (ru, en) = NEWS;
+            *DLG.lock().unwrap() = Some((format!("{} {ver}", if crate::i18n::en() { "What's new in" } else { "Что нового в" }), (if crate::i18n::en() { en } else { ru }).into(), None));
+            m.eng.state["seen_ver"] = ver.into();
+            m.eng.save();
+        }
         m
     }
 
@@ -943,6 +951,12 @@ fn voice_all_on(sel: &mut engine::Sel) {
         }
     }
 }
+
+/// Коротко о версии для окна после обновления (русский, английский). При выходе новой версии заменить.
+const NEWS: (&str, &str) = (
+    "• Новое: это окно «Что нового» после обновления.\n• HUD++ → «Цвета»: килстрик, значки статуса, кольцо перезарядки, числа урона, души, Sinner.\n• Фикс HUD, магазина и быстрой покупки для 4:3 и 5:4.\n• Убран приоритет пати.\n\nПосле обновления нажмите «Применить» при закрытой игре.",
+    "• New: this «What's new» window after an update.\n• HUD++ → Colors: killstreak, status icons, reload ring, damage numbers, souls, Sinner.\n• HUD, shop and quick buy fix for 4:3 and 5:4.\n• Removed party priority.\n\nAfter updating, press Apply with the game closed.",
+);
 
 pub fn dlg_open() -> bool {
     DLG.lock().unwrap().is_some()
