@@ -954,8 +954,8 @@ fn voice_all_on(sel: &mut engine::Sel) {
 
 /// Коротко о версии для окна после обновления (русский, английский). При выходе новой версии заменить.
 const NEWS: (&str, &str) = (
-    "• Новое: это окно «Что нового» после обновления.\n• HUD++ → «Цвета»: килстрик, значки статуса, кольцо перезарядки, числа урона, души, Sinner.\n• Фикс HUD, магазина и быстрой покупки для 4:3 и 5:4.\n• Убран приоритет пати.\n\nПосле обновления нажмите «Применить» при закрытой игре.",
-    "• New: this «What's new» window after an update.\n• HUD++ → Colors: killstreak, status icons, reload ring, damage numbers, souls, Sinner.\n• HUD, shop and quick buy fix for 4:3 and 5:4.\n• Removed party priority.\n\nAfter updating, press Apply with the game closed.",
+    "• Исправлена ошибка hud_event_indicator.xml при запуске игры: цвета чисел урона, душ и Sinner убраны.\n• Окно «Что нового» после обновления.\n• HUD++ → «Цвета»: килстрик, значки статуса, кольцо перезарядки.\n• Фикс HUD, магазина и быстрой покупки для 4:3 и 5:4.\n• Убран приоритет пати.\n\nПосле обновления нажмите «Применить» при закрытой игре.",
+    "• Fixed the hud_event_indicator.xml error on game start: damage number, soul and Sinner colors removed.\n• «What's new» window after an update.\n• HUD++ → Colors: killstreak, status icons, reload ring.\n• HUD, shop and quick buy fix for 4:3 and 5:4.\n• Removed party priority.\n\nAfter updating, press Apply with the game closed.",
 );
 
 pub fn dlg_open() -> bool {

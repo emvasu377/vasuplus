@@ -1085,7 +1085,7 @@ impl Engine {
             let vin = st(sel, "vin") != "off" && !(b(sel, "vin.zoom.std") && st(sel, "vin.scope") == "std");
             let fov = if b(sel, "fov.auto") { 1.75 } else { f(sel, "fov").max(1.75) };
             let zoom = if b(sel, "vin.zoom.std") { 3.5 } else { f(sel, "vin.zoom") };
-            let key = format!("hud22|{vin}|{fov}|{zoom}|{cols:?}|{game_stamp:?}|{ru}|{mode}|{size}|{still}|{}|{crc}|{theme}|{voice}|{:?}|{lead}|{:?}|{}", hudfile.unwrap_or("None"), if voice { trig.clone() } else { vec![] }, want,
+            let key = format!("hud23|{vin}|{fov}|{zoom}|{cols:?}|{game_stamp:?}|{ru}|{mode}|{size}|{still}|{}|{crc}|{theme}|{voice}|{:?}|{lead}|{:?}|{}", hudfile.unwrap_or("None"), if voice { trig.clone() } else { vec![] }, want,
                               self.libsig(&["theme_pink.vpk", "voice_hud.vpk"]));
             let lib = lib.clone();
             let trig = trig.clone();
@@ -2004,29 +2004,8 @@ fn live_css(group: usize, n: u32) -> String {
 
 /// Своя полоска здоровья: класс и ключ в меню, строка, цвет игры для образца.
 /// Здоровье, килстрик (огонь у портрета), значки статуса под прицелом и кольцо перезарядки: у всех шкала цвета 0-50 и -1 = как в игре.
-const HP_COLORS: [(&str, &str, &str, &str); 8] = [("HudppHF", "colHpF", "Health frame", "#142304"), ("HudppHL", "colHpL", "Health fill", "#FFEFD7"),
-    ("HudppKS", "colKs", "Killstreak", "#F69431"), ("HudppSI", "colSi", "Status icons", "#FFFFFF"), ("HudppRL", "colRl", "Reload ring", "#FFFFFF"),
-    ("HudppDM", "colDm", "Damage numbers", "#FFEFD7"), ("HudppSD", "colSd", "Soul drops", "#70F8C1"), ("HudppSN", "colSn", "Sinner", "#5BEFB5")];
-
-/// Числа урона и всплывающие души (hud_event_indicator): цвет у них задан анимацией, поэтому её отключаем. Крит, удача и красные «неукреплённые» души остаются как в игре.
-fn event_css() -> String {
-    (0..=50).map(|n| {
-        let [r, g, b] = bar_color(n as f32 / 50.0);
-        let (dm, sd, h) = (format!(".HudppDM{n}"), format!(".HudppSD{n}"), format!("#{r:02x}{g:02x}{b:02x}"));
-        let dmg = [".bullet_damage_new:not(.crit):not(.luckyshot)", ".melee_damage_new", ".ability_damage_new", ".pure_damage_new", ".cumulative:not(.healing)", ".cumulative_final:not(.healing)"]
-            .map(|c| format!("{dm} {c} .HudIndicatorText")).join(", ");
-        format!("\n{dmg} {{ animation-name: none; color: {h}; }}\n{sd} .gold:not(.isUnsecured) .HudIndicatorText, {sd} .gold_small:not(.isUnsecured) .HudIndicatorText {{ color: {h}; }}\n{sd} .gold:not(.isUnsecured) .HudIndicatorIcon, {sd} .gold_small:not(.isUnsecured) .HudIndicatorIcon {{ wash-color: {h}; }}")
-    }).collect()
-}
-
-/// Нейтралы (Sinner's Sacrifice и мобы): имя, индикаторы и число душ над ними. Панель живёт в мире, а не в HUD: подхватит ли она класс с корня HUD, проверить можно только в игре.
-fn neutral_css() -> String {
-    (0..=50).map(|n| {
-        let [r, g, b] = bar_color(n as f32 / 50.0);
-        let (s, h) = (format!(".HudppSN{n}"), format!("#{r:02x}{g:02x}{b:02x}"));
-        format!("\n{s} .team_neutral #name, {s} .team_neutral #TargetableIndicator, {s} .team_neutral #unit_ult_ready_icon, {s} .team_neutral #state_progressbar, {s} .team_neutral #unit_healthbar_lagging, {s} #NeutralBounty .icon_souls {{ wash-color: {h}; }}\n{s} #NeutralBounty Label {{ color: {h}; }}")
-    }).collect()
-}
+const HP_COLORS: [(&str, &str, &str, &str); 5] = [("HudppHF", "colHpF", "Health frame", "#142304"), ("HudppHL", "colHpL", "Health fill", "#FFEFD7"),
+    ("HudppKS", "colKs", "Killstreak", "#F69431"), ("HudppSI", "colSi", "Status icons", "#FFFFFF"), ("HudppRL", "colRl", "Reload ring", "#FFFFFF")];
 
 /// Килстрик, значки парирования/прыжка/рывка и кольцо перезарядки. Огонь поворачивается по оттенку (у игры он зелёный: красный = 202°), серый и белый обесцвечиваются.
 fn extra_css() -> String {
@@ -2061,10 +2040,10 @@ fn hp_css() -> String {
 /// Вкладка «Цвета» в меню игры. -1 (по умолчанию) = цвет, выбранный в VASU+, у здоровья цвет игры.
 /// cols = None: тема выключена, на вкладке только здоровье. Стилей здоровья в HUD++ нет, они берутся из игры.
 fn colors_tab(files: &mut vpk::Files, cols: Option<&[[u8; 3]; 4]>, game_pak: &str) -> R<()> {
-    let names = ["panorama/styles/hud_health.vcss_c", "panorama/styles/hud_health_container.vcss_c", "panorama/styles/hud.vcss_c", "panorama/styles/hud_event_indicator.vcss_c", "panorama/styles/unit_status_v2.vcss_c"];
+    let names = ["panorama/styles/hud_health.vcss_c", "panorama/styles/hud_health_container.vcss_c", "panorama/styles/hud.vcss_c"];
     let game = vpk::read_game(game_pak, &names).unwrap_or_default();
-    let (hp, extra, event, neutral) = (hp_css(), extra_css(), event_css(), neutral_css());
-    for (k, css) in names.into_iter().zip([&hp, &hp, &extra, &event, &neutral]) {
+    let (hp, extra) = (hp_css(), extra_css());
+    for (k, css) in names.into_iter().zip([&hp, &hp, &extra]) {
         // косметика: если игра изменила формат стиля, остаётся её цвет, а не ошибка «Применить»
         if let Some(d) = files.get(k).or_else(|| game.get(k)).and_then(|d| no_images(d).and_then(|d| style_patch(&d, css).ok())) {
             files.insert(k.into(), d);
@@ -2220,12 +2199,6 @@ fn voice_menu(files: &mut vpk::Files, trig: &[(i64, bool)]) -> R<()> {
 mod t {
     use super::*;
     #[test]
-    fn event_colors() {
-        let e = event_css();
-        assert!(e.contains(".HudppDM4 .bullet_damage_new:not(.crit):not(.luckyshot) .HudIndicatorText") && e.contains(".HudppSD4 .gold:not(.isUnsecured) .HudIndicatorIcon, .HudppSD4 .gold_small:not(.isUnsecured) .HudIndicatorIcon { wash-color: #ff0000; }"));
-        assert!(neutral_css().contains(".HudppSN4 #NeutralBounty Label { color: #ff0000; }"));
-    }
-    #[test]
     fn aspect_css_is_whole() {
         for (css, mark) in [(include_str!("aspect/hud.css"), "#health_and_abilities_container"), (include_str!("aspect/quickbuy.css"), "ui-scale:78%"), (include_str!("aspect/shop.css"), "AffectedAbilitiesContainer{width:340px;}")] {
             assert!(css.contains(mark) && css.matches('{').count() == css.matches('}').count());
@@ -2253,10 +2226,6 @@ mod t {
         assert!(files.contains_key("panorama/styles/hud_health.vcss_c") && files.contains_key("panorama/styles/hud_health_container.vcss_c"));
         let hud = vres::blocks(&files["panorama/styles/hud.vcss_c"]).into_iter().find(|(k, _)| k == "DATA").unwrap().1;
         assert!(String::from_utf8_lossy(&hud).contains(".HudppKS50 #KillStreakText"), "в hud.vcss_c нет стилей килстрика");
-        for (k, mark) in [("hud_event_indicator", ".HudppSD50 .gold"), ("unit_status_v2", ".HudppSN50 #NeutralBounty")] {
-            let d = vres::blocks(&files[&format!("panorama/styles/{k}.vcss_c")]).into_iter().find(|(k, _)| k == "DATA").unwrap().1;
-            assert!(String::from_utf8_lossy(&d).contains(mark), "в {k} нет новых цветов");
-        }
         camera_tab(&mut files, 1.75, 1.35, true).unwrap();
         minimap_style(&mut files).unwrap();
         aspect_fix(&mut files, &std::env::var("VASU_TEST_GAME").unwrap());
