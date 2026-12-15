@@ -1085,7 +1085,7 @@ impl Engine {
             let vin = st(sel, "vin") != "off" && !(b(sel, "vin.zoom.std") && st(sel, "vin.scope") == "std");
             let fov = if b(sel, "fov.auto") { 1.75 } else { f(sel, "fov").max(1.75) };
             let zoom = if b(sel, "vin.zoom.std") { 3.5 } else { f(sel, "vin.zoom") };
-            let key = format!("hud17|{vin}|{fov}|{zoom}|{cols:?}|{game_stamp:?}|{ru}|{mode}|{size}|{still}|{}|{crc}|{theme}|{voice}|{:?}|{lead}|{:?}|{}", hudfile.unwrap_or("None"), if voice { trig.clone() } else { vec![] }, want,
+            let key = format!("hud22|{vin}|{fov}|{zoom}|{cols:?}|{game_stamp:?}|{ru}|{mode}|{size}|{still}|{}|{crc}|{theme}|{voice}|{:?}|{lead}|{:?}|{}", hudfile.unwrap_or("None"), if voice { trig.clone() } else { vec![] }, want,
                               self.libsig(&["theme_pink.vpk", "voice_hud.vpk"]));
             let lib = lib.clone();
             let trig = trig.clone();
@@ -1120,6 +1120,7 @@ impl Engine {
                     colors_tab(&mut files, theme.then_some(&cols), &game_ui)?;
                     camera_tab(&mut files, fov, zoom, vin)?;
                     minimap_style(&mut files)?;
+                    aspect_fix(&mut files, &game_ui);
                     if voice {
                         voice_menu(&mut files, &trig)?;
                     }
@@ -1805,7 +1806,7 @@ const MENU_RU: &str = r##"var RU = {
     "Crosshair": "Прицел", "Hit markers": "Попадания", "Minimap": "Миникарта", "Damage": "Урон",
     "Reset HUD": "Сбросить HUD", "Reset minimap": "Сбросить миникарту", "Reset crosshair": "Сбросить прицел", "Reset hit markers": "Сбросить отметки", "Reset damage": "Сбросить урон",
     "Undo": "Отменить", "Reset": "Сброс", "Back to the game": "Вернуться в игру", "Close the color bar": "Закрыть палитру", "Any color: opens the color bar": "Любой цвет: открыть палитру", "By": "Авторы",
-    "Colors": "Цвета", "Health frame": "Рамка здоровья", "Health fill": "Заливка здоровья", "Reset colors": "Сбросить цвета", "Abilities": "Способности", "Stamina": "Стамина", "Upgrades": "Прокачка",
+    "Colors": "Цвета", "Health frame": "Рамка здоровья", "Health fill": "Заливка здоровья", "Killstreak": "Килстрик", "Status icons": "Значки статуса", "Reload ring": "Кольцо перезарядки", "Damage numbers": "Числа урона", "Soul drops": "Души (выпадение)", "Sinner": "Sinner и нейтралы","Reset colors": "Сбросить цвета", "Abilities": "Способности", "Stamina": "Стамина", "Upgrades": "Прокачка",
     "Ammo": "Патроны", "Current": "Текущие", "Magazine": "Магазин",
     "Field of view": "Угол обзора", "Presets": "Пресеты", "Default": "Стандарт", "Standard": "Стандарт", "Vindicta ult zoom": "Зум ульты Виндикты", "Zoom": "Зум", "Reset camera": "Сбросить камеру",
     "Numbers": "Цифры", "Hits": "Попадания", "Total": "Суммой", "Hidden": "Скрыты", "No Animation": "Без анимации", "Numbers appear at once, without the pop.": "Цифры появляются сразу, без эффекта.",
@@ -1873,6 +1874,24 @@ fn pink_points(files: &mut vpk::Files, game_pak: &str) {
     for (k, (_, css)) in names.into_iter().zip(PINK) {
         // косметика: если игра изменила формат стиля, остаётся её цвет, а не ошибка «Применить»
         if let Some(d) = files.get(&k).or_else(|| game.get(&k)).and_then(|d| no_images(d).and_then(|d| style_patch(&d, css).ok())) {
+            files.insert(k, d);
+        }
+    }
+}
+
+/// Починка HUD, магазина и быстрой покупки для 4:3 и 5:4: правила под классы HudCompactAspect и HudAspect5x4, которые ставит движок.
+/// Стили взяты из мода Hemlock (GameBanana 750355). На других пропорциях правила не срабатывают.
+fn aspect_fix(files: &mut vpk::Files, game_pak: &str) {
+    let fixes = [
+        ("hud", include_str!("aspect/hud.css")),
+        ("hud_quickbuy", include_str!("aspect/quickbuy.css")),
+        ("citadel_hud_hero_shop", include_str!("aspect/shop.css")),
+    ];
+    let names: Vec<String> = fixes.iter().map(|(n, _)| format!("panorama/styles/{n}.vcss_c")).collect();
+    let game = vpk::read_game(game_pak, &names.iter().map(String::as_str).collect::<Vec<_>>()).unwrap_or_default();
+    for (k, (_, css)) in names.into_iter().zip(fixes) {
+        // косметика, как в pink_points: при смене формата стиля остаётся стиль игры
+        if let Some(d) = files.get(&k).or_else(|| game.get(&k)).and_then(|d| no_images(d).and_then(|d| style_patch(&d, &format!("\n{css}\n")).ok())) {
             files.insert(k, d);
         }
     }
@@ -1984,7 +2003,51 @@ fn live_css(group: usize, n: u32) -> String {
 }
 
 /// Своя полоска здоровья: класс и ключ в меню, строка, цвет игры для образца.
-const HP_COLORS: [(&str, &str, &str, &str); 2] = [("HudppHF", "colHpF", "Health frame", "#142304"), ("HudppHL", "colHpL", "Health fill", "#FFEFD7")];
+/// Здоровье, килстрик (огонь у портрета), значки статуса под прицелом и кольцо перезарядки: у всех шкала цвета 0-50 и -1 = как в игре.
+const HP_COLORS: [(&str, &str, &str, &str); 8] = [("HudppHF", "colHpF", "Health frame", "#142304"), ("HudppHL", "colHpL", "Health fill", "#FFEFD7"),
+    ("HudppKS", "colKs", "Killstreak", "#F69431"), ("HudppSI", "colSi", "Status icons", "#FFFFFF"), ("HudppRL", "colRl", "Reload ring", "#FFFFFF"),
+    ("HudppDM", "colDm", "Damage numbers", "#FFEFD7"), ("HudppSD", "colSd", "Soul drops", "#70F8C1"), ("HudppSN", "colSn", "Sinner", "#5BEFB5")];
+
+/// Числа урона и всплывающие души (hud_event_indicator): цвет у них задан анимацией, поэтому её отключаем. Крит, удача и красные «неукреплённые» души остаются как в игре.
+fn event_css() -> String {
+    (0..=50).map(|n| {
+        let [r, g, b] = bar_color(n as f32 / 50.0);
+        let (dm, sd, h) = (format!(".HudppDM{n}"), format!(".HudppSD{n}"), format!("#{r:02x}{g:02x}{b:02x}"));
+        let dmg = [".bullet_damage_new:not(.crit):not(.luckyshot)", ".melee_damage_new", ".ability_damage_new", ".pure_damage_new", ".cumulative:not(.healing)", ".cumulative_final:not(.healing)"]
+            .map(|c| format!("{dm} {c} .HudIndicatorText")).join(", ");
+        format!("\n{dmg} {{ animation-name: none; color: {h}; }}\n{sd} .gold:not(.isUnsecured) .HudIndicatorText, {sd} .gold_small:not(.isUnsecured) .HudIndicatorText {{ color: {h}; }}\n{sd} .gold:not(.isUnsecured) .HudIndicatorIcon, {sd} .gold_small:not(.isUnsecured) .HudIndicatorIcon {{ wash-color: {h}; }}")
+    }).collect()
+}
+
+/// Нейтралы (Sinner's Sacrifice и мобы): имя, индикаторы и число душ над ними. Панель живёт в мире, а не в HUD: подхватит ли она класс с корня HUD, проверить можно только в игре.
+fn neutral_css() -> String {
+    (0..=50).map(|n| {
+        let [r, g, b] = bar_color(n as f32 / 50.0);
+        let (s, h) = (format!(".HudppSN{n}"), format!("#{r:02x}{g:02x}{b:02x}"));
+        format!("\n{s} .team_neutral #name, {s} .team_neutral #TargetableIndicator, {s} .team_neutral #unit_ult_ready_icon, {s} .team_neutral #state_progressbar, {s} .team_neutral #unit_healthbar_lagging, {s} #NeutralBounty .icon_souls {{ wash-color: {h}; }}\n{s} #NeutralBounty Label {{ color: {h}; }}")
+    }).collect()
+}
+
+/// Килстрик, значки парирования/прыжка/рывка и кольцо перезарядки. Огонь поворачивается по оттенку (у игры он зелёный: красный = 202°), серый и белый обесцвечиваются.
+fn extra_css() -> String {
+    let hex = |c: [u8; 3]| format!("#{:02x}{:02x}{:02x}", c[0], c[1], c[2]);
+    (0..=50).map(|n| {
+        let c @ [r, g, b] = bar_color(n as f32 / 50.0);
+        let mix = |k: f32| hex(c.map(|v| (v as f32 + (255.0 - v as f32) * k).round() as u8));
+        let (mx, mn) = (r.max(g).max(b) as f32, r.min(g).min(b) as f32);
+        let [fr, fg, fb] = c.map(|v| v as f32);
+        let flame = if mx - mn < 40.0 {
+            format!("saturation: 0; brightness: {:.2};", 0.3 + 1.2 * mx / 255.0)
+        } else {
+            let d = mx - mn;
+            let h = if mx == fr { ((fg - fb) / d).rem_euclid(6.0) } else if mx == fg { (fb - fr) / d + 2.0 } else { (fr - fg) / d + 4.0 } * 60.0;
+            format!("hue-rotation: {}deg;", (h + 202.0).round() as i32 % 360)
+        };
+        let (k, si, rl, h, coin) = (format!(".HudppKS{n}"), format!(".HudppSI{n}"), format!(".HudppRL{n}"), hex(c), mix(0.4));
+        let who = ["LocalPlayer", "SpectatorTarget", "IsInLocalPlayerLane"].map(|w| format!("{k} CitadelHudTopBarPlayer.KillStreak.{w}:not(.Dead) .HeroContentsCoinBackground")).join(", ");
+        format!("\n{k} #KillStreakParticlePanel {{ {flame} }}\n{who} {{ wash-color: {coin}; }}\n{k} CitadelHudTopBarPlayer.KillStreak .SoulsValueContainer {{ background-color: {}; }}\n{k} #KillStreakText .KillStreakNum, {k} #KillStreakText .KillStreakLabel {{ color: {h}; }}\n{si} #gun_data #parry_unavailable, {si} #air_jumps.depleted .air_move_icon--jump, {si} #air_dashes.depleted .air_move_icon--dash {{ wash-color: {h}; }}\n{rl} .reloading #attack_delayed_progress_bar {{ border-color: {h}; }}\n{rl} #attackDelayedReloading {{ wash-color: {h}; }}", mix(0.55))
+    }).collect()
+}
 
 /// Рамка (с плашкой у числа) и заливка. Мало HP: рамка остаётся красной, как в игре.
 fn hp_css() -> String {
@@ -1998,12 +2061,12 @@ fn hp_css() -> String {
 /// Вкладка «Цвета» в меню игры. -1 (по умолчанию) = цвет, выбранный в VASU+, у здоровья цвет игры.
 /// cols = None: тема выключена, на вкладке только здоровье. Стилей здоровья в HUD++ нет, они берутся из игры.
 fn colors_tab(files: &mut vpk::Files, cols: Option<&[[u8; 3]; 4]>, game_pak: &str) -> R<()> {
-    let names = ["panorama/styles/hud_health.vcss_c", "panorama/styles/hud_health_container.vcss_c"];
+    let names = ["panorama/styles/hud_health.vcss_c", "panorama/styles/hud_health_container.vcss_c", "panorama/styles/hud.vcss_c", "panorama/styles/hud_event_indicator.vcss_c", "panorama/styles/unit_status_v2.vcss_c"];
     let game = vpk::read_game(game_pak, &names).unwrap_or_default();
-    let css = hp_css();
-    for k in names {
+    let (hp, extra, event, neutral) = (hp_css(), extra_css(), event_css(), neutral_css());
+    for (k, css) in names.into_iter().zip([&hp, &hp, &extra, &event, &neutral]) {
         // косметика: если игра изменила формат стиля, остаётся её цвет, а не ошибка «Применить»
-        if let Some(d) = files.get(k).or_else(|| game.get(k)).and_then(|d| no_images(d).and_then(|d| style_patch(&d, &css).ok())) {
+        if let Some(d) = files.get(k).or_else(|| game.get(k)).and_then(|d| no_images(d).and_then(|d| style_patch(&d, css).ok())) {
             files.insert(k.into(), d);
         }
     }
@@ -2156,6 +2219,27 @@ fn voice_menu(files: &mut vpk::Files, trig: &[(i64, bool)]) -> R<()> {
 #[cfg(test)]
 mod t {
     use super::*;
+    #[test]
+    fn event_colors() {
+        let e = event_css();
+        assert!(e.contains(".HudppDM4 .bullet_damage_new:not(.crit):not(.luckyshot) .HudIndicatorText") && e.contains(".HudppSD4 .gold:not(.isUnsecured) .HudIndicatorIcon, .HudppSD4 .gold_small:not(.isUnsecured) .HudIndicatorIcon { wash-color: #ff0000; }"));
+        assert!(neutral_css().contains(".HudppSN4 #NeutralBounty Label { color: #ff0000; }"));
+    }
+    #[test]
+    fn aspect_css_is_whole() {
+        for (css, mark) in [(include_str!("aspect/hud.css"), "#health_and_abilities_container"), (include_str!("aspect/quickbuy.css"), "ui-scale:78%"), (include_str!("aspect/shop.css"), "AffectedAbilitiesContainer{width:340px;}")] {
+            assert!(css.contains(mark) && css.matches('{').count() == css.matches('}').count());
+        }
+    }
+    #[test]
+    fn extra_colors() {
+        let css = extra_css();
+        // шаг 4 = красный, 11 = жёлтый (у Hemlock 202° и 262°), 50 = белый
+        assert!(css.contains(".HudppKS4 #KillStreakParticlePanel { hue-rotation: 202deg; }"));
+        assert!(css.contains(".HudppKS11 #KillStreakParticlePanel { hue-rotation: 262deg; }"));
+        assert!(css.contains(".HudppKS50 #KillStreakParticlePanel { saturation: 0; brightness: 1.50; }"));
+        assert!(css.contains(".HudppRL4 #attackDelayedReloading { wash-color: #ff0000; }"));
+    }
     /// на настоящем HUD++: VASU_TEST_MOD=hud.vpk VASU_TEST_OUT=папка cargo test -- --ignored voice_in_game
     #[test]
     #[ignore]
@@ -2167,19 +2251,30 @@ mod t {
         ammo_size(&mut files, false).unwrap();
         colors_tab(&mut files, None, &std::env::var("VASU_TEST_GAME").unwrap()).unwrap();
         assert!(files.contains_key("panorama/styles/hud_health.vcss_c") && files.contains_key("panorama/styles/hud_health_container.vcss_c"));
+        let hud = vres::blocks(&files["panorama/styles/hud.vcss_c"]).into_iter().find(|(k, _)| k == "DATA").unwrap().1;
+        assert!(String::from_utf8_lossy(&hud).contains(".HudppKS50 #KillStreakText"), "в hud.vcss_c нет стилей килстрика");
+        for (k, mark) in [("hud_event_indicator", ".HudppSD50 .gold"), ("unit_status_v2", ".HudppSN50 #NeutralBounty")] {
+            let d = vres::blocks(&files[&format!("panorama/styles/{k}.vcss_c")]).into_iter().find(|(k, _)| k == "DATA").unwrap().1;
+            assert!(String::from_utf8_lossy(&d).contains(mark), "в {k} нет новых цветов");
+        }
         camera_tab(&mut files, 1.75, 1.35, true).unwrap();
         minimap_style(&mut files).unwrap();
+        aspect_fix(&mut files, &std::env::var("VASU_TEST_GAME").unwrap());
+        for k in ["hud", "hud_quickbuy", "citadel_hud_hero_shop"] {
+            let d = vres::blocks(&files[&format!("panorama/styles/{k}.vcss_c")]).into_iter().find(|(k, _)| k == "DATA").unwrap().1;
+            assert!(String::from_utf8_lossy(&d).contains("HudCompactAspect"), "в {k} нет правил 4:3");
+        }
         voice_menu(&mut files, &[(120, true), (180, false), (300, true), (480, true)]).unwrap();
         let mut v = vpk::read("lib/voice_hud.vpk").unwrap();
         let k = "panorama/scripts/timer_audio.vjs_c";
         v.insert(k.into(), voice_script(&v[k], 20).unwrap());
         files.extend(v);
-        for name in ["hudpp_menu", "hudpp_settings", "timer_audio"] {
+        for name in ["hudpp_menu", "hudpp_settings", "hudpp_hud", "timer_audio"] {
             let d = vres::blocks(&files[&format!("panorama/scripts/{name}.vjs_c")]).into_iter().find(|(k, _)| k == "DATA").unwrap().1;
             std::fs::write(format!("{out}/{name}.js"), &d[6..]).unwrap();
         }
     }
-    #[test]
+#[test]
     fn menu_patch_updates_crc() {
         let src = vres::container(&[0u8; 16], &[("DATA".into(), b"\0\0\0\0\0\0a{}".to_vec())]);
         let d = vres::blocks(&menu_patch(&src).unwrap()).remove(0).1;
