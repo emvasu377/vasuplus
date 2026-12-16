@@ -954,8 +954,8 @@ fn voice_all_on(sel: &mut engine::Sel) {
 
 /// Коротко о версии для окна после обновления (русский, английский). При выходе новой версии заменить.
 const NEWS: (&str, &str) = (
-    "• Моды, перенесённые из Deadlock Mod Manager, открываются как страница мода: описание с переводом и скриншоты.\n• Исправлена ошибка hud_event_indicator.xml при запуске игры: цвета чисел урона, душ и Sinner убраны.\n• Окно «Что нового» после обновления.\n• HUD++ → «Цвета»: килстрик, значки статуса, кольцо перезарядки.\n• Фикс HUD, магазина и быстрой покупки для 4:3 и 5:4.\n• Убран приоритет пати.\n\nПосле обновления нажмите «Применить» при закрытой игре.",
-    "• Mods imported from Deadlock Mod Manager open as a full mod page: description and screenshots.\n• Fixed the hud_event_indicator.xml error on game start: damage number, soul and Sinner colors removed.\n• «What's new» window after an update.\n• HUD++ → Colors: killstreak, status icons, reload ring.\n• HUD, shop and quick buy fix for 4:3 and 5:4.\n• Removed party priority.\n\nAfter updating, press Apply with the game closed.",
+    "• База модов: если стереть текст в поиске, возвращается список модов, который был до поиска.",
+    "• Mod database: clearing the search box brings back the list of mods you had before searching.",
 );
 
 pub fn dlg_open() -> bool {

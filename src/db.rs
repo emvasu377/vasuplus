@@ -35,6 +35,10 @@ pub struct Db {
     open: Option<ModPage>,
     /// для каких модов уже спрашивали название страницы
     titled: HashSet<String>,
+    /// фильтры и текст последнего запроса
+    asked: (String, String),
+    /// список без поиска, чтобы вернуть его после очистки строки: (фильтры, записи, всего, страница, подпись)
+    home: Option<(String, Vec<(Value, String)>, i64, i64, String)>,
 }
 
 struct ModPage {
@@ -51,6 +55,21 @@ struct ModPage {
 }
 
 impl Db {
+    /// Запоминает список при входе в поиск; true — строку очистили и прежний список возвращён.
+    fn home_back(&mut self) -> bool {
+        let now = (format!("{}|{}|{:?}|{}|{}", self.kind, self.cat, self.heroes, self.sort, self.adult), self.q.trim().to_string());
+        let was = std::mem::replace(&mut self.asked, now);
+        if was.1.is_empty() && !self.asked.1.is_empty() {
+            self.home = (!self.recs.is_empty() && self.info != "Загрузка…").then(|| (was.0, std::mem::take(&mut self.recs), self.total, self.page, self.info.clone()));
+        } else if !was.1.is_empty() && self.asked.1.is_empty() {
+            if let Some((_, recs, total, page, info)) = self.home.take().filter(|h| h.0 == self.asked.0) {
+                (self.recs, self.total, self.page, self.info) = (recs, total, page, info);
+                return true;
+            }
+        }
+        false
+    }
+
     pub fn page_open(&self, tab: usize) -> bool {
         self.open.as_ref().is_some_and(|p| p.tab == tab)
     }
@@ -63,13 +82,16 @@ impl Default for Db {
         // остатки 3D-просмотра, если программу закрыли аварийно
         let _ = std::fs::remove_dir_all(format!("{}/preview", engine::data()));
         Db { kind: "Mod".into(), cat: "0".into(), heroes: BTreeSet::new(), sort: browse::SORTS[0].0.into(), q: String::new(), adult: false, view: "tiles".into(),
-            page: 0, gen: 0, recs: vec![], total: 0, info: String::new(), started: false, thumbs: HashMap::new(), busy: HashMap::new(), pick: None, ask3d: None, look: HashMap::new(), open: None, titled: HashSet::new() }
+            page: 0, gen: 0, recs: vec![], total: 0, info: String::new(), started: false, thumbs: HashMap::new(), busy: HashMap::new(), pick: None, ask3d: None, look: HashMap::new(), open: None, titled: HashSet::new(), asked: Default::default(), home: None }
     }
 }
 
 fn go(m: &mut Main) {
     let d = &mut m.db;
     d.gen += 1;
+    if d.home_back() {
+        return;
+    }
     d.page = 0;
     d.recs.clear();
     d.total = 0;
@@ -357,7 +379,7 @@ fn toolbar(d: &mut Db, ui: &mut Ui) -> bool {
         }
         ui.spacing_mut().button_padding = Vec2::new(12.0, 5.0);
         let r = ui.add(egui::TextEdit::singleline(&mut d.q).hint_text(t("Поиск модов…", 13.5, MUT)).desired_width(220.0).font(font(14.0)).margin(egui::Margin::symmetric(8, 7)));
-        if r.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
+        if (r.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter))) || (r.changed() && d.q.trim().is_empty() && !d.asked.1.is_empty()) {
             again = true;
         }
         for (id, name) in [("Mod", "Моды и скины"), ("Sound", "Звуки")] {
@@ -1891,6 +1913,29 @@ fn link_dmm(m: &mut Main) {
 }
 
 #[cfg(test)]
+#[test]
+fn clearing_search_restores_list() {
+    // без Db::default(): тот обращается к папке данных
+    let mut d = Db { kind: "Mod".into(), cat: "0".into(), heroes: BTreeSet::new(), sort: String::new(), q: String::new(), adult: false, view: String::new(),
+        page: 0, gen: 0, recs: vec![], total: 0, info: String::new(), started: false, thumbs: HashMap::new(), busy: HashMap::new(), pick: None, ask3d: None, look: HashMap::new(), open: None, titled: HashSet::new(), asked: Default::default(), home: None };
+    assert!(!d.home_back());
+    (d.recs, d.total, d.page) = (vec![(Value::from(1), "Mod".into())], 99, 3);
+    d.q = "haze".into();
+    assert!(!d.home_back());
+    d.recs = vec![(Value::from(2), "Mod".into())];
+    d.q = "haze 2".into();
+    assert!(!d.home_back());
+    d.q.clear();
+    assert!(d.home_back());
+    assert_eq!((d.recs[0].0.clone(), d.total, d.page), (Value::from(1), 99, 3));
+    // фильтр сменили во время поиска: старый список не подходит
+    d.q = "haze".into();
+    assert!(!d.home_back());
+    d.adult = true;
+    d.q.clear();
+    assert!(!d.home_back());
+}
+
 #[test]
 fn dmm_names() {
     assert_eq!(dmm_page("562166_pak20").as_deref(), Some("Mod/562166"));
