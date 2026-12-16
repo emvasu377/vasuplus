@@ -537,7 +537,19 @@ fn fetch_title(m: &mut Main, key: &str) {
     std::thread::spawn(move || {
         if let Ok(v) = browse::profile(&kind, rid) {
             let title = v["_sName"].as_str().unwrap_or_default().to_string();
-            Main::post(&tx, &ctx, move |m| set_title(m, &key, &title));
+            // у перенесённых модов нет и картинки для плитки
+            let d = format!("{}/gbimg", engine::data());
+            let _ = std::fs::create_dir_all(&d);
+            let fname = format!("{kind}_{rid}.jpg");
+            let shot = browse::shot(&kind, rid, &format!("{d}/{fname}")).ok().map(|_| fname);
+            Main::post(&tx, &ctx, move |m| {
+                if let Some(sh) = shot {
+                    for e in m.eng.items_mut().iter_mut().filter(|e| mods::s(e, "gb") == key && mods::s(e, "shot").is_empty()) {
+                        e["shot"] = sh.clone().into();
+                    }
+                }
+                set_title(m, &key, &title);
+            });
         }
     });
 }
@@ -1852,9 +1864,45 @@ pub fn sync_addons(m: &mut Main, loud: bool, check_all: bool) {
         crate::app::ask("Нужен фикс", &format!("{head}\n\nМоды мешают друг другу:\n{}\n\nИсправить сейчас?", lines.join("\n")), crate::app::Act::FixConflicts);
     }
 }
+/// Номер мода на GameBanana из имени перенесённого мода: «562166_pak20» или «… (GameBanana 562166)».
+fn dmm_page(name: &str) -> Option<String> {
+    let id = match name.rsplit_once(" (GameBanana ") {
+        Some((_, t)) => t.strip_suffix(')')?,
+        None => name.split_once('_')?.0,
+    };
+    // shortcut: DMM не пишет раздел, считаем страницу «Mod»; для раздела Sound понадобится его тип
+    ((4..=8).contains(&id.len()) && id.bytes().all(|b| b.is_ascii_digit())).then(|| format!("Mod/{id}"))
+}
+
+/// Перенесённые из Deadlock Mod Manager моды привязываем к их странице: тогда у них описание и скриншоты.
+fn link_dmm(m: &mut Main) {
+    let mut changed = false;
+    for e in m.eng.items_mut() {
+        if mods::s(e, "gb").is_empty() && mods::s(e, "note") == "Перенесён из addons" {
+            if let Some(key) = dmm_page(mods::s(e, "name")) {
+                e["gb"] = key.into();
+                changed = true;
+            }
+        }
+    }
+    if changed {
+        m.eng.save();
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn dmm_names() {
+    assert_eq!(dmm_page("562166_pak20").as_deref(), Some("Mod/562166"));
+    assert_eq!(dmm_page("echo (GameBanana 727670)").as_deref(), Some("Mod/727670"));
+    assert_eq!(dmm_page("pak08"), None);
+    assert_eq!(dmm_page("2_hair_red"), None);
+}
+
 /// Все паки в addons, которые поставило не приложение (руками, Deadlock Mod Manager, старые слоты), переносим в приложение:
 /// оригинал уходит в резервные, мод появляется в списке с переключателем. Включён, если игра его грузила. Возвращает число перенесённых.
 pub fn adopt_foreign(m: &mut Main) -> usize {
+    link_dmm(m);
     if m.eng.game.is_none() || crate::engine::game_running() {
         return 0;
     }
@@ -1902,6 +1950,7 @@ pub fn adopt_foreign(m: &mut Main) -> usize {
         }
     }
     if n > 0 {
+        link_dmm(m);
         m.mods_changed();
     }
     n
