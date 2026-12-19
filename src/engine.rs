@@ -12,6 +12,12 @@ pub type Sel = Map<String, Value>;
 pub type R<T> = Result<T, String>;
 
 pub const SITE: &str = "https://deadlockconfig.com";
+
+/// Та же часть пака в релизе "packs" (выкладывает tools/mirror_packs.ps1); имя файла содержит хеш версии.
+fn mirror(url: &str) -> String {
+    let name = url.rsplit('/').next().unwrap_or(url);
+    format!("https://github.com/emvasu377/vasuplus/releases/download/packs/{name}")
+}
 const TEMP: &str = ".mylock-part";
 const MARK: &str = "// CompLock Pack Builder";
 
@@ -1047,11 +1053,13 @@ impl Engine {
         let mut raw = Vec::new();
         for u in urls {
             let before = raw.len() as u64;
-            let chunk = http_bytes(&format!("{SITE}{u}"), 600, &mut |n, _| {
+            let mut step = |n, _| {
                 if let Some(p) = prog {
                     p(&format!("скачивание {name}"), (before + n) as f64 / csize as f64);
                 }
-            })?;
+            };
+            // сначала копия на GitHub: сайт у части провайдеров не падает сразу, а виснет на все 600 секунд
+            let chunk = http_bytes(&mirror(&u), 600, &mut step).or_else(|_| http_bytes(&format!("{SITE}{u}"), 600, &mut step))?;
             raw.extend(chunk);
         }
         let mut d = flate2::read::DeflateDecoder::new(&raw[..]);
@@ -2840,6 +2848,23 @@ mod t {
 
 #[cfg(test)]
 mod extras_test {
+    /// В зеркале лежат все паки из lib/pack-data.json и сходятся по CRC (сеть, ~125 МБ).
+    #[test]
+    #[ignore]
+    fn mirror_complete() {
+        use std::io::Read;
+        let pack: serde_json::Value = serde_json::from_str(include_str!("../lib/pack-data.json")).unwrap();
+        for (name, f) in pack["files"].as_object().unwrap() {
+            let mut raw = Vec::new();
+            for u in f["parts"][0]["url"].as_array().cloned().unwrap_or_else(|| vec![f["parts"][0]["url"].clone()]) {
+                raw.extend(super::http_bytes(&super::mirror(u.as_str().unwrap()), 600, &mut |_, _| {}).unwrap_or_else(|e| panic!("{name}: {e}")));
+            }
+            let mut data = Vec::new();
+            flate2::read::DeflateDecoder::new(&raw[..]).read_to_end(&mut data).unwrap();
+            assert_eq!(Some(crc32fast::hash(&data) as u64), f["parts"][0]["crc"].as_u64(), "{name}");
+        }
+    }
+
     #[test]
     fn extras_and_bundled_are_seeds() {
         assert!(super::EXTRAS.iter().all(|n| super::SEEDS.iter().any(|s| s.2 == *n)));
