@@ -33,6 +33,35 @@ pub fn t(s: impl Into<String>, size: f32, c: Color32) -> RichText {
     let size = if size < 15.0 { size + 2.5 } else { size };
     RichText::new(tr(&s.into())).font(font(size)).color(c)
 }
+/// Описание с выделением главного: слово до двоеточия в начале и всё в «ёлочках» идут жирным и ярче.
+pub fn rich(s: &str, size: f32, base: Color32) -> egui::text::LayoutJob {
+    let s = tr(s);
+    let size = if size < 15.0 { size + 2.5 } else { size };
+    let mut job = egui::text::LayoutJob::default();
+    let norm = egui::TextFormat { font_id: font(size), color: base, ..Default::default() };
+    let strong = egui::TextFormat { font_id: bold(size), color: TXT, ..Default::default() };
+    let (lead, rest) = match s.find(':') {
+        Some(i) if s[..i].chars().count() <= 32 && !s[..i].contains('\n') => (&s[..=i], &s[i + 1..]),
+        _ => ("", s.as_str()),
+    };
+    if !lead.is_empty() {
+        job.append(lead, 0.0, strong.clone());
+    }
+    let mut bold_on = false;
+    for part in rest.split_inclusive(['«', '»']) {
+        let (body, mark) = match part.char_indices().last() {
+            Some((i, c)) if c == '«' || c == '»' => (&part[..i], Some(c)),
+            _ => (part, None),
+        };
+        job.append(body, 0.0, if bold_on { strong.clone() } else { norm.clone() });
+        match mark {
+            Some('«') => { bold_on = true; job.append("«", 0.0, strong.clone()) }
+            Some(_) => { job.append("»", 0.0, strong.clone()); bold_on = false }
+            None => {}
+        }
+    }
+    job
+}
 pub fn tb(s: impl Into<String>, size: f32, c: Color32) -> RichText {
     RichText::new(tr(&s.into())).font(bold(size)).color(c)
 }
@@ -111,7 +140,8 @@ pub fn pill_btn(ui: &mut Ui, text: &str, fill: Color32, fg: Color32, size: f32, 
     r.on_hover_cursor(egui::CursorIcon::PointingHand)
 }
 pub fn btn(ui: &mut Ui, text: &str) -> egui::Response {
-    pill_btn(ui, text, CARD2, TXT, 13.0, Vec2::new(10.0, 4.0))
+    // светлее фона карточек, иначе кнопки сливаются с ними
+    pill_btn(ui, text, hex(0x54304a), Color32::WHITE, 13.5, Vec2::new(12.0, 5.0))
 }
 pub fn big_btn(ui: &mut Ui, text: &str, fill: Color32, fg: Color32) -> egui::Response {
     let b = egui::Button::new(tb(text, 17.0, fg)).fill(fill).corner_radius(CornerRadius::same(4)).stroke(Stroke::NONE);
@@ -193,7 +223,8 @@ pub fn badge(ui: &mut Ui, text: &str, kind: &str) {
         _ => (MUT, CARD2),
     };
     Frame::new().fill(back).corner_radius(CornerRadius::same(4)).inner_margin(Margin::symmetric(8, 1)).show(ui, |ui| {
-        ui.label(tb(text, 12.0, fg));
+        // метка не переносится: в узкой строке «НОВОЕ» иначе ломалось по буквам
+        ui.add(egui::Label::new(tb(text, 12.0, fg)).extend());
     });
 }
 
@@ -263,14 +294,21 @@ impl<'a> Card<'a> {
                                 badge(ui, b, k);
                             }
                         });
-                        if !self.text.is_empty() {
-                            ui.add(egui::Label::new(t(self.text, 13.0, MUT)).wrap());
-                        }
-                        if !self.warn.is_empty() {
-                            ui.add(egui::Label::new(t(self.warn, 13.0, WARN)).wrap());
-                        }
                     });
                 });
+                // текст и предупреждение на всю ширину карточки, а не в узком столбце рядом с тумблером
+                if !self.text.is_empty() {
+                    let brief = ui.data(|d| d.get_temp::<bool>(egui::Id::new("vasu_brief"))).unwrap_or(false);
+                    let full = tr(self.text);
+                    let shown = if brief { crate::tabs::short(&full) } else { full.clone() };
+                    let r = ui.add(egui::Label::new(rich(&shown, 13.0, hex(0xc4b8bf))).wrap());
+                    if brief && shown != full {
+                        r.on_hover_text(full);
+                    }
+                }
+                if !self.warn.is_empty() {
+                    ui.add(egui::Label::new(t(self.warn, 13.0, WARN)).wrap());
+                }
                 // под строкой с кнопками, на всю ширину: иначе картинки идут узким столбиком
                 f(ui, false);
                 });

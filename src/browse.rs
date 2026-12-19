@@ -25,7 +25,7 @@ pub fn get(url: &str) -> R<Vec<u8>> {
     http_bytes(url, 30, &mut |_, _| {})
 }
 
-fn enc(s: &str) -> String {
+pub fn enc(s: &str) -> String {
     s.bytes().map(|b| match b {
         b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => (b as char).to_string(),
         _ => format!("%{b:02X}"),

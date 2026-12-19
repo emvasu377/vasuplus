@@ -346,7 +346,7 @@ fn dropdown(ui: &mut Ui, label: egui::Button<'_>, width: f32, body: impl FnOnce(
 }
 
 fn pick_label<'a>(text: &str, active: bool) -> egui::Button<'a> {
-    flat(&format!("{text}  ⏷"), active)
+    flat(&format!("{}  ⏷", crate::i18n::tr(text)), active)
 }
 
 fn hero_icon(hid: i64) -> egui::Image<'static> {
@@ -483,7 +483,7 @@ fn sticky(m: &mut Main, ui: &mut Ui, panel: egui::Rect) -> bool {
     again
 }
 
-fn open_page(m: &mut Main, kind: String, rid: i64, name: String) {
+pub fn open_page(m: &mut Main, kind: String, rid: i64, name: String) {
     m.db.open = Some(ModPage { kind: kind.clone(), rid, name, info: None, images: vec![], ru: None, original: false, tab: m.tab });
     let (tx, ctx) = (m.tx.clone(), m.ctx.clone());
     std::thread::spawn(move || {
@@ -951,6 +951,9 @@ pub fn page_view(m: &mut Main, ui: &mut Ui) {
                         ui.add_space(4.0);
                     }
                 }
+                if m.tab == 6 {
+                    crate::tabs::cfg_block(m, ui, &format!("gb:{rid}"));
+                }
                 view_block(m, ui, &key);
                 ui.add_space(8.0);
                 let v = match &info {
@@ -1080,7 +1083,10 @@ pub fn tab_db(m: &mut Main, ui: &mut Ui) {
     if !recs.is_empty() && (recs.len() as i64) < m.db.total {
         ui.add_space(12.0);
         ui.vertical_centered(|ui| {
-            if pill_btn(ui, "Показать ещё", CARD2, TXT, 15.0, Vec2::new(20.0, 7.0)).clicked() {
+            // подгрузка сама, когда кнопка показалась на экране; после ошибки только вручную, чтобы не бить по серверу
+            let auto = m.db.info.starts_with("Найдено");
+            let r = pill_btn(ui, if m.db.info == "Загрузка…" { "Загрузка…" } else { "Показать ещё" }, CARD2, TXT, 15.0, Vec2::new(20.0, 7.0));
+            if r.clicked() || auto && ui.clip_rect().intersects(r.rect) {
                 load(m);
             }
         });
@@ -1279,7 +1285,7 @@ fn pick_window(m: &mut Main, ctx: &egui::Context) {
     let Some((kind, rid, name, files, mut on)) = m.db.pick.clone() else { return };
     let key = format!("{kind}/{rid}");
     let have: Vec<bool> = files.iter().map(|f| installed(m, &key, &f.0)).collect();
-    let mb = |b: u64| format!("{:.1} МБ", b as f64 / 1048576.0);
+    let mb = |b: u64| format!("{:.1} {}", b as f64 / 1048576.0, crate::i18n::tr("МБ"));
     let (mut go, mut close) = (false, false);
     let frame = Frame::new().fill(CARD).stroke(egui::Stroke::new(1.0, LINE)).corner_radius(CornerRadius::same(6)).inner_margin(20);
     let shown = egui::Modal::new(egui::Id::new("vasu_pick")).backdrop_color(egui::Color32::from_black_alpha(190)).frame(frame).show(ctx, |ui| {
@@ -1445,13 +1451,15 @@ pub fn my_tiles(m: &mut Main, ui: &mut Ui, emv: bool) {
     if m.conf_ver != m.mods_ver {
         m.conf_ver = m.mods_ver;
         m.conf.clear();
+        // сверка файлов читает списки всех модов и чужие паки в addons: в потоке, иначе окно замирает при открытии вкладки
         if m.eng.game.is_some() {
-            let store = m.eng.store();
-            for e in m.eng.items() {
-                if mods::enabled(e) {
-                    m.conf.insert(mods::s(e, "id").to_string(), store.conflicts(m.eng.items(), e, &m.eng.addons));
-                }
-            }
+            let (ver, items, addons, store) = (m.mods_ver, m.eng.items().to_vec(), m.eng.addons.clone(), m.eng.store());
+            let (tx, ctx) = (m.tx.clone(), m.ctx.clone());
+            std::thread::spawn(move || {
+                let res: std::collections::HashMap<_, _> = items.iter().filter(|e| mods::enabled(e)).map(|e| (mods::s(e, "id").to_string(), store.conflicts(&items, e, &addons))).collect();
+                // если моды успели измениться, результат устарел: на следующем кадре сверка пойдёт заново
+                Main::post(&tx, &ctx, move |m| if m.mods_ver == ver { m.conf = res });
+            });
         }
     }
     heading(ui, "Моды", "Нажмите на плитку: откроется мод с описанием и настройками. Тумблер на плитке включает мод сразу.");

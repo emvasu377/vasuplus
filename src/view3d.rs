@@ -433,7 +433,7 @@ pub fn panel(v: &mut View, ui: &mut Ui) -> bool {
                 ui.painter().text(rect.center(), egui::Align2::CENTER_CENTER, note, egui::FontId::proportional(16.0), MUT);
             }
             Some(Err(e)) => {
-                ui.painter().text(rect.center(), egui::Align2::CENTER_CENTER, e, egui::FontId::proportional(13.0), BAD);
+                ui.painter().text(rect.center(), egui::Align2::CENTER_CENTER, crate::i18n::tr(e), egui::FontId::proportional(13.0), BAD);
             }
             Some(Ok(mesh)) => {
                 if resp.dragged() {

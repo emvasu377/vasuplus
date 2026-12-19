@@ -150,12 +150,10 @@ pub fn ensure_lib(progress: &dyn Fn(u64, u64)) -> R<bool> {
 }
 
 fn extract(dir: &str, want: &dyn Fn(&str) -> bool, progress: &dyn Fn(u64, u64)) -> R<()> {
-    // эти два пака в сборке лежат, но приложение их не читает
-    const UNUSED: &[&str] = &["makiatto.vpk", "izanagi_burden.vpk"];
     let f = fs::File::open(exe()).map_err(|e| e.to_string())?;
     let mut z = zip::ZipArchive::new(f).map_err(|e| format!("в exe нет вшитых модов: {e}"))?;
     let rel_of = |n: &str| n.replace('\\', "/").split_once('/').map(|x| x.1.to_string()).unwrap_or_else(|| n.to_string());
-    let pick = |rel: &str| !rel.contains("..") && !UNUSED.contains(&rel) && want(rel);
+    let pick = |rel: &str| !rel.contains("..") && want(rel);
     let total: u64 = (0..z.len()).filter_map(|i| z.by_index_raw(i).ok().and_then(|f| f.name().ok().filter(|n| pick(&rel_of(n))).map(|_| f.size()))).sum::<u64>().max(1);
     let mut done = 0u64;
     let mut buf = vec![0u8; 1 << 20];
@@ -248,7 +246,7 @@ pub const GFX: &[(&str, &str, &[(&str, &str)], f64)] = &[
     ("r_citadel_fog_quality", "Туман и объёмный свет", &[("0", "Выкл"), ("1", "Средний"), ("2", "Высокий")], 4.0),
     ("shaderquality", "Качество шейдеров", &[("0", "Низкое"), ("1", "Высокое")], 6.0),
     ("r_texture_stream_mip_bias", "Детализация текстур", &[("2", "Низкая"), ("1", "Средняя"), ("0", "Высокая")], 3.0),
-    ("r_citadel_antialiasing", "Сглаживание", &[("0", "Выкл"), ("1", "Уровень 1"), ("2", "Уровень 2"), ("3", "Уровень 3")], 5.0),
+    ("r_citadel_antialiasing", "Сглаживание", &[("0", "Нет"), ("1", "FXAA"), ("2", "CMAA")], 5.0),
     ("r_effects_bloom", "Свечение (bloom)", &[("false", "Выкл"), ("true", "Вкл")], 3.0),
     ("r_post_bloom", "Свечение после обработки", &[("false", "Выкл"), ("true", "Вкл")], 3.0),
     ("r_depth_of_field", "Размытие фона", &[("false", "Выкл"), ("true", "Вкл")], 4.0),
@@ -256,6 +254,18 @@ pub const GFX: &[(&str, &str, &[(&str, &str)], f64)] = &[
     ("r_particle_depth_feathering", "Мягкие частицы", &[("false", "Выкл"), ("true", "Вкл")], 2.0),
     ("r_citadel_motion_blur", "Размытие движения", &[("0", "Выкл"), ("1", "Вкл")], 3.0),
 ];
+/// Масштабирование: в пресеты и нагрузку не входит, пишется только то, что выбрано. Порядок значений взят из порядка пунктов меню игры.
+pub const UPSCALE: &[(&str, &str, &[(&str, &str)])] = &[
+    ("r_citadel_upscaling", "Технология масштабирования", &[("0", "Растяжение"), ("1", "FSR"), ("2", "FSR2"), ("3", "FSR3"), ("4", "DLSS")]),
+    ("r_citadel_dlss_settings_mode", "Режим DLSS", &[("0", "Авто"), ("1", "1.5x"), ("2", "1.7x"), ("3", "2x"), ("4", "1x (DLAA)")]),
+];
+
+/// Значение из текста video.txt: и "setting.ключ", и верхнеуровневые вроде VendorID.
+pub fn video_get(text: &str, key: &str) -> Option<String> {
+    let re = Regex::new(&format!(r#""(?:setting\.)?{}"\s+"([^"]*)""#, regex::escape(key))).ok()?;
+    re.captures(text).map(|c| c[1].to_string())
+}
+
 const TEX_CVARS: &[&str] = &["r_texture_budget_threshold", "r_texture_budget_update_period", "r_texturefilteringquality",
     "r_character_decal_resolution", "r_character_decal_monitor_render_res"];
 pub const PRESETS: &[(&str, &[(&str, &str)])] = &[
@@ -566,6 +576,14 @@ pub fn set_video(text: &str, key: &str, value: &str) -> String {
     let nl = if text.contains("\r\n") { "\r\n" } else { "\n" };
     let i = text.rfind('}').unwrap_or(text.len());
     format!("{}\t\"setting.{key}\"\t\t\"{value}\"{nl}{}", &text[..i], &text[i..])
+}
+
+#[test]
+fn video_keys() {
+    let t = "{\n\t\"VendorID\"\t\t\"4318\"\n\t\"setting.r_citadel_upscaling\"\t\t\"4\"\n}";
+    assert_eq!(video_get(t, "VendorID").as_deref(), Some("4318"));
+    assert_eq!(video_get(t, "r_citadel_upscaling").as_deref(), Some("4"));
+    assert_eq!(video_get(t, "r_dlss_preset"), None);
 }
 
 pub fn gfx_load(sel: &Sel) -> f64 {
@@ -1071,6 +1089,8 @@ impl Engine {
         let theme = b(sel, "theme");
         let voice = b(sel, "voice") && hudfile.is_some();
         let trig: Vec<(i64, bool)> = VOICE.iter().map(|(t, ..)| (*t, bd(sel, &format!("voice.{t}"), true))).collect();
+        let mmclean = b(sel, "mm.clean");
+        let hidden: Vec<&'static str> = catalog::HUD_TABS.iter().filter(|t| !bd(sel, &format!("tab.{}", t.0), true)).map(|t| t.0).collect();
         let lead = sel.get("voice.lead").and_then(Value::as_f64).unwrap_or(20.0) as i64;
         if hudfile.is_some() || theme {
             let want = if hudfile.is_some() { Self::hud_want(sel) } else { vec![] };
@@ -1085,7 +1105,7 @@ impl Engine {
             let vin = st(sel, "vin") != "off" && !(b(sel, "vin.zoom.std") && st(sel, "vin.scope") == "std");
             let fov = if b(sel, "fov.auto") { 1.75 } else { f(sel, "fov").max(1.75) };
             let zoom = if b(sel, "vin.zoom.std") { 3.5 } else { f(sel, "vin.zoom") };
-            let key = format!("hud23|{vin}|{fov}|{zoom}|{cols:?}|{game_stamp:?}|{ru}|{mode}|{size}|{still}|{}|{crc}|{theme}|{voice}|{:?}|{lead}|{:?}|{}", hudfile.unwrap_or("None"), if voice { trig.clone() } else { vec![] }, want,
+            let key = format!("hud27|{hidden:?}|{mmclean}|{vin}|{fov}|{zoom}|{cols:?}|{game_stamp:?}|{ru}|{mode}|{size}|{still}|{}|{crc}|{theme}|{voice}|{:?}|{lead}|{:?}|{}", hudfile.unwrap_or("None"), if voice { trig.clone() } else { vec![] }, want,
                               self.libsig(&["theme_pink.vpk", "voice_hud.vpk"]));
             let lib = lib.clone();
             let trig = trig.clone();
@@ -1119,11 +1139,12 @@ impl Engine {
                     ammo_size(&mut files, theme)?;
                     colors_tab(&mut files, theme.then_some(&cols), &game_ui)?;
                     camera_tab(&mut files, fov, zoom, vin)?;
-                    minimap_style(&mut files)?;
+                    minimap_style(&mut files, mmclean)?;
                     aspect_fix(&mut files, &game_ui);
                     if voice {
                         voice_menu(&mut files, &trig)?;
                     }
+                    hide_tabs(&mut files, &hidden)?;
                 }
                 vpk::write(dst, &files)
             }), if hudfile.is_some() { "HUD++ и тема".into() } else { "Custom HUD colors".into() }));
@@ -1172,7 +1193,20 @@ impl Engine {
             Box::new(move |dst: &str| fs::copy(format!("{lib}/{name}"), dst).map(|_| ()).map_err(|e| e.to_string()))
         };
         if b(sel, "hpbar_rect") {
-            items.insert(SLOT_HPBAR, (format!("lib|{}", self.libsig(&["hpbar_rect.vpk"])), copy("hpbar_rect.vpk"), "прямоугольная полоска HP".into()));
+            let game = format!("{}/pak01_dir.vpk", self.citadel);
+            // стиль берётся из игры: после её обновления ключ меняется и пак пересобирается
+            let stamp = fs::metadata(&game).and_then(|m| m.modified()).ok();
+            // мод, который сам меняет этот стиль (Health Color или pak, положенный руками), не перебиваем: у нас номер pak меньше
+            let managed = self.managed_slots();
+            let foreign = fs::read_dir(&self.addons).into_iter().flatten().flatten().any(|f| {
+                let name = f.file_name().to_string_lossy().into_owned();
+                let slot = name.strip_prefix("pak").and_then(|n| n.strip_suffix("_dir.vpk")).and_then(|n| n.parse::<i64>().ok());
+                slot.is_some_and(|n| n > SLOT_HPBAR && !managed.contains(&n)) && vpk::names(&format!("{}/{name}", self.addons)).is_ok_and(|v| v.iter().any(|p| p == HP_STYLE))
+            });
+            let numbers = !foreign && !self.items().iter().any(|e| mods::enabled(e) && self.store().kept(e).contains(HP_STYLE));
+            let mask = format!("{lib}/hpbar_rect.vpk");
+            let key = format!("lib|{}|num|{numbers}|{:x}|{stamp:?}", self.libsig(&["hpbar_rect.vpk"]), crc32fast::hash(HP_NUMBERS.as_bytes()));
+            items.insert(SLOT_HPBAR, (key, Box::new(move |dst: &str| vpk::write(dst, &rect_bar(&mask, &game, numbers)?)), "прямоугольная полоска HP".into()));
         }
         if voice {
             items.insert(SLOT_VOICE, (format!("lib|{}", self.libsig(&["voice_audio.vpk"])), copy("voice_audio.vpk"), "озвучка таймеров".into()));
@@ -1370,6 +1404,11 @@ impl Engine {
             }
         }
         self.state["owned"] = Value::Object(owned);
+        // обновление игры заменило gameinfo.gi: чужого конфига там уже нет, и копия вашего устарела
+        if self.cfg_name().is_some() && !fs::read_to_string(&self.gi).is_ok_and(|t| t.contains(MARK)) {
+            self.state["cfg"] = Value::Null;
+            let _ = fs::remove_file(self.mine_path());
+        }
         self.apply_gameinfo(sel, log)?;
         self.apply_video(sel, log)?;
         self.state["sel"] = Value::Object(sel.clone());
@@ -1423,9 +1462,15 @@ impl Engine {
             let template = fs::read_to_string(format!("{}/gameinfo_template.gi", lib())).map_err(|e| e.to_string())?;
             text = rebase_gameinfo(&text, &template.replace("\r\n", "\n"))?;
         }
-        text = fog(&text, bd(sel, "fog.off", true));
+        // чужой конфиг: его параметры и туман приложение не перезаписывает
+        let keep = if fresh { Vec::new() } else { self.cfg_keep() };
+        if keep.is_empty() {
+            text = fog(&text, bd(sel, "fog.off", true));
+        }
         for (k, v) in gameinfo_cvars(&self.pack, sel, self.items()) {
-            text = set_cvar(&text, &k, v.as_deref());
+            if !keep.contains(&k) {
+                text = set_cvar(&text, &k, v.as_deref());
+            }
         }
         let text = text.replace('\n', nl);
         Ok((cur, text, fresh))
@@ -1445,6 +1490,237 @@ impl Engine {
             log("gameinfo.gi без изменений".into());
         }
         Ok(())
+    }
+
+    // ---- чужой конфиг: gameinfo.gi другого игрока, свой остаётся рядом ----
+    fn mine_path(&self) -> String {
+        format!("{}.vasu-mine", self.gi)
+    }
+
+    fn cfg_keep(&self) -> Vec<String> {
+        let a = self.state.get("cfg").and_then(|c| c.get("keep")).and_then(Value::as_array);
+        a.map(|a| a.iter().filter_map(|x| x.as_str().map(String::from)).collect()).unwrap_or_default()
+    }
+
+    /// Имя поставленного чужого конфига.
+    pub fn cfg_name(&self) -> Option<String> {
+        self.state.get("cfg").and_then(|c| c.get("name")).and_then(Value::as_str).map(String::from)
+    }
+
+    /// Пункты выбора, выключенные конфигом: ключ -> прежнее значение.
+    pub fn cfg_off(&self) -> Vec<(String, Value)> {
+        let o = self.state.get("cfg").and_then(|c| c.get("off")).and_then(Value::as_object);
+        o.map(|o| o.iter().map(|(k, v)| (k.clone(), v.clone())).collect()).unwrap_or_default()
+    }
+
+    /// Был ли пункт включён у вас до чужого конфига. None: конфиг не стоит.
+    pub fn cfg_was(&self, k: &str) -> Option<bool> {
+        let c = self.state.get("cfg").filter(|c| c.is_object())?;
+        let v = c.get("was").and_then(|w| w.get(k)).or_else(|| c.get("off").and_then(|o| o.get(k)));
+        Some(v.and_then(Value::as_bool).unwrap_or(k.starts_with("tab.")))
+    }
+
+    /// Текст gameinfo.gi, если в нём уже стоят чужие параметры (не от приложения, не наш конфиг).
+    /// shortcut: «чужой» = больше 14 включённых параметров без нашей метки; у чистого файла игры их меньше.
+    pub fn gi_foreign(&self) -> Option<String> {
+        let t = fs::read_to_string(&self.gi).ok()?;
+        (!t.contains(MARK) && self.cfg_name().is_none() && quoted_map(&t).len() > 14).then_some(t)
+    }
+
+    /// Пункты выбора, чьи параметры файл уже содержит целиком и с теми же значениями: заново включать их не надо.
+    pub fn cfg_match(&self, text: &str) -> Vec<String> {
+        let have = cvar_map(text);
+        self.cvar_owners().into_iter()
+            .filter(|(k, cvs)| k != "fov.auto" && !cvs.is_empty() && cvs.iter().all(|(c, v)| have.get(c).is_some_and(|h| same_val(h, v))))
+            .map(|(k, _)| k)
+            .collect()
+    }
+
+    /// Пункты выбора и параметры gameinfo.gi, которыми они управляют.
+    fn cvar_owners(&self) -> Vec<(String, Vec<(String, String)>)> {
+        let mut v: Vec<(String, Vec<(String, String)>)> = Vec::new();
+        for (gid, vals) in catalog::eng_groups(&lib()) {
+            v.push((format!("eng.{gid}"), vals.clone()));
+        }
+        for (gid, vals) in catalog::fps_groups() {
+            v.push((format!("fps.{gid}"), vals));
+        }
+        v.push(("phys.props".into(), vec![("props_break_max_pieces_perframe".into(), "0".into())]));
+        for o in arr(&self.pack, "option") {
+            if let Some(m) = o.get("gameinfo").and_then(Value::as_object) {
+                v.push((format!("opt.{}", vs(o, "id")), m.iter().map(|(k, x)| (k.clone(), x.as_str().unwrap_or_default().to_string())).collect()));
+            }
+        }
+        let gi = by_id(arr(&self.pack, "base"), "gameinfo");
+        if let Some(c) = gi.and_then(|g| g.get("fov")).and_then(|f| f.get("cvar")).and_then(Value::as_str) {
+            v.push(("fov.auto".into(), vec![(c.into(), String::new())]));
+        }
+        v
+    }
+
+    /// Ставит чужой gameinfo.gi; ваш прежний лежит рядом, пока стоит чужой.
+    /// Возвращает пункты выбора, которые конфиг задаёт сам и которые надо выключить: (ключ, прежнее значение).
+    /// mods: моды автора конфига, [{"gb": "Mod/123", "name": ".."}]; сами они не скачиваются.
+    pub fn cfg_install(&mut self, foreign: &str, name: &str, sel: &Sel, mods: Value) -> R<Vec<(String, Value)>> {
+        if game_running() {
+            return Err("Deadlock запущен. Закройте игру.".into());
+        }
+        self.cfg_put(foreign, name, sel, mods)
+    }
+
+    /// Чем чужой файл отличается от вашего прежнего: ({"changed": [[имя, было, стало]], "changed_n", "added", "removed"}).
+    pub fn cfg_diff(&self) -> Value {
+        self.state.get("cfg").and_then(|c| c.get("diff")).cloned().unwrap_or(Value::Null)
+    }
+
+    /// Чем ваш gameinfo.gi отличается от чистого файла игры (копия, снятая до приложения): изменённые (имя, было, стало) и добавленные (имя, значение).
+    pub fn cfg_changes(&self) -> Option<(Vec<(String, String, String)>, Vec<(String, String)>)> {
+        let base = cvar_map(&fs::read_to_string(format!("{}.mylock-bak", self.gi)).ok()?);
+        let cur = cvar_map(&fs::read_to_string(&self.gi).ok()?);
+        let (mut ch, mut add) = (Vec::new(), Vec::new());
+        for (k, v) in &cur {
+            match base.get(k) {
+                Some(o) if !same_val(o, v) => ch.push((k.clone(), o.clone(), v.clone())),
+                None => add.push((k.clone(), v.clone())),
+                _ => {}
+            }
+        }
+        ch.sort();
+        add.sort();
+        Some((ch, add))
+    }
+
+    /// Что изменит чужой файл по сравнению с тем, что стоит сейчас: изменённые (имя, сейчас, станет) и число новых параметров.
+    pub fn cfg_preview(&self, text: &str) -> (Vec<(String, String, String)>, usize) {
+        let now = cvar_map(&fs::read_to_string(&self.gi).unwrap_or_default());
+        let (mut ch, mut add) = (Vec::new(), 0);
+        for (k, v) in cvar_map(text) {
+            match now.get(&k) {
+                Some(o) if !same_val(o, &v) => ch.push((k, o.clone(), v)),
+                None => add += 1,
+                _ => {}
+            }
+        }
+        ch.sort();
+        (ch, add)
+    }
+
+    /// Моды, которые автор приложил к конфигу.
+    pub fn cfg_mods(&self) -> Vec<Value> {
+        self.state.get("cfg").and_then(|c| c.get("mods")).and_then(Value::as_array).cloned().unwrap_or_default()
+    }
+
+    fn cfg_put(&mut self, foreign: &str, name: &str, sel: &Sel, mods: Value) -> R<Vec<(String, Value)>> {
+        cfg_check(foreign)?;
+        let bad = || NO_CONVARS.to_string();
+        let mut nl = if foreign.contains("\r\n") { "\r\n" } else { "\n" };
+        let mut text = foreign.replace("\r\n", "\n");
+        // читы и ускорение игры в конфиг не пускаем; выключенные порталы ломают дверь Doorman
+        if Regex::new(r#"(?mi)^[ \t]*"sv_cheats"[ \t]+"[^0"][^"]*""#).unwrap().is_match(&text) || Regex::new(r#"(?mi)^[ \t]*"(?:host_)?timescale"[ \t]+"[^1"][^"]*""#).unwrap().is_match(&text) {
+            return Err("В конфиге включены читы или ускорение игры (sv_cheats, timescale). Такой файл не ставлю.".into());
+        }
+        text = Regex::new(r#"(?mi)^([ \t]*"r_render_portals"[ \t]+)"0""#).unwrap().replace_all(&text, "${1}\"1\"").into_owned();
+        let conv = Regex::new(r#"(?mi)^[ \t]*"?ConVars"?[ \t]*\n?[ \t]*\{[^\n]*\n"#).unwrap();
+        // только список параметров (без блока ConVars): вносим их в ваш текущий файл, остальное в нём не трогаем
+        let mut snippet: Option<std::collections::HashMap<String, String>> = None;
+        if !conv.is_match(&text) {
+            let vars = cvar_map(&text);
+            if vars.len() < 3 {
+                return Err(bad());
+            }
+            let curs = fs::read_to_string(&self.gi).map_err(|e| e.to_string())?;
+            nl = if curs.contains("\r\n") { "\r\n" } else { "\n" };
+            let mut base = curs.replace("\r\n", "\n");
+            if !base.contains(MARK) {
+                let at = conv.find(&base).ok_or_else(bad)?.end();
+                base.insert_str(at, &format!("\t\t{MARK}\n"));
+            }
+            for (k, v) in &vars {
+                base = set_cvar(&base, k, Some(v));
+            }
+            text = base;
+            snippet = Some(vars);
+        }
+        let at = conv.find(&text).ok_or_else(bad)?.end();
+        if !text.contains(MARK) {
+            text.insert_str(at, &format!("\t\t{MARK}\n"));
+        }
+        if snippet.is_none() && !re_game("citadel/addons").is_match(&text) {
+            let at = re_game("citadel").find(&text).ok_or_else(|| NO_PATH.to_string())?.start();
+            text.insert_str(at, "\t\t\tMod\t\t\t\tcitadel\n\t\t\tWrite\t\t\t\tcitadel\n\t\t\tGame\t\t\t\tcitadel/addons\n");
+        }
+        let cur = fs::read(&self.gi).map_err(|e| e.to_string())?;
+        // между двумя чужими конфигами ваш файл не перезаписывается
+        if self.cfg_name().is_none() || !Path::new(&self.mine_path()).is_file() {
+            fs::write(self.mine_path(), &cur).map_err(|e| e.to_string())?;
+        }
+        let theirs = snippet.unwrap_or_else(|| cvar_map(&text));
+        let same = same_val;
+        let owners = self.cvar_owners();
+        let mut off: Vec<(String, Value)> = Vec::new();
+        for (k, v) in gameinfo_cvars(&self.pack, sel, self.items()) {
+            let (Some(v), Some(t)) = (v, theirs.get(&k)) else { continue };
+            if same(&v, t) {
+                continue;
+            }
+            for (key, _) in owners.iter().filter(|o| o.1.iter().any(|c| c.0 == k)) {
+                let on = if key == "fov.auto" { !b(sel, key) } else { bd(sel, key, key.starts_with("eng.") || key == "phys.props") };
+                if on && !off.iter().any(|o| &o.0 == key) {
+                    off.push((key.clone(), Value::Bool(key != "fov.auto")));
+                }
+            }
+        }
+        if bd(sel, "fog.off", true) && Regex::new(r"(?m)^[ \t]*(?:NonTexturedGradientFog|CubemapFog|VolumetricFog)[ \t]+1\b").unwrap().is_match(&text) {
+            off.push(("fog.off".into(), true.into()));
+        }
+        let mut prior = self.state.get("cfg").and_then(|c| c.get("off")).and_then(Value::as_object).cloned().unwrap_or_default();
+        for (k, v) in &off {
+            prior.entry(k.clone()).or_insert(v.clone());
+        }
+        fs::write(&self.gi, text.replace('\n', nl)).map_err(|e| e.to_string())?;
+        // что стояло у вас до первого чужого конфига: для пометок у тумблеров
+        let was = self.state.get("cfg").and_then(|c| c.get("was")).cloned().unwrap_or_else(|| {
+            let mut w = sel.clone();
+            w.insert("mod.hitflash".into(), self.items().iter().any(|e| mods::s(e, "name") == "VASU+ Hit Flash" && mods::enabled(e)).into());
+            Value::Object(w)
+        });
+        let mut keep: Vec<&String> = theirs.keys().collect();
+        keep.sort();
+        let old = cvar_map(&String::from_utf8_lossy(&cur));
+        let mut ch: Vec<(String, String, String)> = theirs.iter().filter_map(|(k, v)| old.get(k).filter(|o| !same_val(o, v)).map(|o| (k.clone(), o.clone(), v.clone()))).collect();
+        ch.sort();
+        let added = theirs.keys().filter(|k| !old.contains_key(*k)).count();
+        let removed = old.keys().filter(|k| !theirs.contains_key(*k)).count();
+        let diff = json!({"changed": ch.iter().take(80).map(|c| json!([c.0, c.1, c.2])).collect::<Vec<_>>(), "changed_n": ch.len(), "added": added, "removed": removed});
+        self.state["cfg"] = json!({"name": name, "keep": keep, "off": prior, "mods": mods, "diff": diff, "was": was});
+        self.save();
+        Ok(off)
+    }
+
+    /// Возвращает ваш gameinfo.gi, каким он был до чужого конфига. Выдаёт пункты, которые конфиг выключил: (ключ, прежнее значение).
+    pub fn cfg_restore(&mut self) -> R<Vec<(String, Value)>> {
+        if game_running() {
+            return Err("Deadlock запущен. Закройте игру.".into());
+        }
+        self.cfg_back()
+    }
+
+    fn cfg_back(&mut self) -> R<Vec<(String, Value)>> {
+        let mine = self.mine_path();
+        if !Path::new(&mine).is_file() {
+            return Err("Копия вашего gameinfo.gi не найдена. «Сбросить» вернёт файл к состоянию до приложения.".into());
+        }
+        fs::copy(&mine, &self.gi).map_err(|e| e.to_string())?;
+        let prior = self.cfg_off();
+        let _ = fs::remove_file(&mine);
+        self.state["cfg"] = Value::Null;
+        self.save();
+        Ok(prior)
+    }
+
+    /// Текущее значение из video.txt игры (первый найденный файл).
+    pub fn video_value(&self, key: &str) -> Option<String> {
+        self.video_files().iter().find_map(|p| video_get(&fs::read_to_string(p).ok()?, key))
     }
 
     fn video_files(&self) -> Vec<String> {
@@ -1510,9 +1786,91 @@ impl Engine {
             fs::copy(&bk, &self.gi).map_err(|e| e.to_string())?;
             log("gameinfo.gi возвращён к состоянию до приложения".into());
         }
+        self.state["cfg"] = Value::Null;
+        let _ = fs::remove_file(self.mine_path());
         self.save();
         Ok(())
     }
+}
+
+const NO_CONVARS: &str = "В файле нет блока ConVars и нет списка параметров вида \"имя\" \"значение\". Это не gameinfo.gi и не набор параметров.";
+const NO_PATH: &str = "В файле нет строки «Game citadel» в списке путей (SearchPaths): без неё моды не загрузятся.";
+
+/// Строка пути в SearchPaths: Game citadel, с кавычками или без.
+fn re_game(path: &str) -> Regex {
+    Regex::new(&format!(r#"(?m)^[ \t]*Game[ \t]+"?{}"?[ \t]*(?://[^\n]*)?\r?$"#, regex::escape(path))).unwrap()
+}
+
+/// Годится ли чужой файл для установки; причина отказа понятна человеку. Эту же проверку делает установка.
+pub fn cfg_check(foreign: &str) -> R<()> {
+    if Regex::new(r#"(?mi)^[ \t]*"sv_cheats"[ \t]+"[^0"][^"]*""#).unwrap().is_match(foreign) || Regex::new(r#"(?mi)^[ \t]*"(?:host_)?timescale"[ \t]+"[^1"][^"]*""#).unwrap().is_match(foreign) {
+        return Err("В конфиге включены читы или ускорение игры (sv_cheats, timescale).".into());
+    }
+    let full = Regex::new(r#"(?mi)^[ \t]*"?ConVars"?[ \t]*\r?\n?[ \t]*\{"#).unwrap().is_match(foreign);
+    if cvar_map(foreign).len() < if full { 1 } else { 3 } {
+        return Err(NO_CONVARS.into());
+    }
+    if full && !re_game("citadel/addons").is_match(foreign) && !re_game("citadel").is_match(foreign) {
+        return Err(NO_PATH.into());
+    }
+    Ok(())
+}
+
+/// Все включённые параметры gameinfo.gi: имя -> значение.
+pub fn cvar_count(text: &str) -> usize {
+    cvar_map(text).len()
+}
+
+/// Только параметры в кавычках, как их пишет приложение; у чистого файла игры таких мало.
+fn quoted_map(text: &str) -> std::collections::HashMap<String, String> {
+    let kv = Regex::new(r#"(?m)^[ \t]*"([^"\s]+)"[ \t]+"([^"]*)""#).unwrap();
+    kv.captures_iter(text).map(|c| (c[1].to_string(), c[2].to_string())).collect()
+}
+
+/// Параметры блока ConVars: имя -> значение, имя с кавычками или без (так пишет Valve и часть сборок).
+/// Нет блока ConVars (просто список параметров): берутся все строки «имя "значение"».
+fn cvar_map(text: &str) -> std::collections::HashMap<String, String> {
+    let kv = Regex::new(r#"^[ \t]*"?([A-Za-z_][^\s"{}]*)"?[ \t]+"([^"]*)""#).unwrap();
+    let (mut inb, mut depth, mut pend, mut seen) = (false, 0i32, false, false);
+    let mut out = std::collections::HashMap::new();
+    for line in text.lines() {
+        let l = line.trim();
+        if l.starts_with("//") {
+            continue;
+        }
+        if !inb {
+            let head = l.trim_end_matches('{').trim().trim_matches('"');
+            if pend && l.starts_with('{') {
+                (inb, depth, pend) = (true, 1, false);
+            } else if head.eq_ignore_ascii_case("ConVars") {
+                seen = true;
+                if l.ends_with('{') {
+                    (inb, depth) = (true, 1);
+                } else {
+                    pend = true;
+                }
+            } else {
+                pend = false;
+            }
+            continue;
+        }
+        if l.starts_with('}') {
+            depth -= 1;
+            inb = depth > 0;
+        } else if l.ends_with('{') {
+            depth += 1;
+        } else if let Some(c) = kv.captures(line) {
+            out.insert(c[1].to_string(), c[2].to_string());
+        }
+    }
+    if !seen {
+        out = text.lines().filter(|l| !l.trim_start().starts_with("//")).filter_map(|l| kv.captures(l)).map(|c| (c[1].to_string(), c[2].to_string())).collect();
+    }
+    out
+}
+
+fn same_val(a: &str, b: &str) -> bool {
+    a.trim() == b.trim() || a.trim().parse::<f64>().ok().zip(b.trim().parse::<f64>().ok()).is_some_and(|(x, y)| x == y)
 }
 
 /// Как "%g" в Python для масштаба рендера: 1 -> "1", 0.85 -> "0.85".
@@ -1897,6 +2255,32 @@ fn aspect_fix(files: &mut vpk::Files, game_pak: &str) {
     }
 }
 
+const HP_STYLE: &str = "panorama/styles/unit_status_v2.vcss_c";
+/// Число HP над врагом вместо имени, как в облегчённых полосках jcStani (его правила). Свой только translateY: стандартная полоса стоит
+/// в самом верху блока здоровья (его опущена на 25.77), поэтому число поднято над блоком, туда, где было имя.
+const HP_NUMBERS: &str = "
+.player #UnitStatus, .player #InfoHealthContainer, .player #UnitHealthbarsContainer { overflow: noclip; }
+.player #UnitHealthbarValue { visibility: visible; opacity: 1; transition-property: none; transition-delay: 0s; margin: 7.73px 0px 0px 6.07px; padding: 0px; horizontal-align: center; vertical-align: top; text-align: center; font-family: numericBlock; font-weight: bold; font-size: 15px; text-shadow: 0px 0px 1px 4.0 #000000; color: #FFFFFF; wash-color: #FFFFFF; ui-scale: 100%; transform: translateX(-8.95px) translateY(-22px); }
+.player.enemy #UnitHealthbarValue, .player .enemy #UnitHealthbarValue, .enemy .player #UnitHealthbarValue { color: #FFFFFF; wash-color: #FFFFFF; }
+.player.friend #UnitHealthbarValue, .player .friend #UnitHealthbarValue, .friend .player #UnitHealthbarValue { visibility: collapse; }
+.player.enemy #name, .player .enemy #name, .enemy .player #name { visibility: collapse; }
+.GameStatePreGame.player #name { visibility: visible; }
+.GameStatePreGame.player.HideName #name { visibility: collapse; }
+";
+
+/// Прямоугольная маска из lib и, если numbers, стиль из самой игры с числом HP.
+fn rect_bar(mask: &str, game_pak: &str, numbers: bool) -> R<vpk::Files> {
+    let mut files = vpk::read(mask)?;
+    if numbers {
+        let game = vpk::read_game(game_pak, &[HP_STYLE]).unwrap_or_default();
+        // косметика, как в pink_points: при смене формата стиля остаётся только полоска
+        if let Some(d) = game.get(HP_STYLE).and_then(|d| no_images(d).and_then(|d| style_patch(&d, HP_NUMBERS).ok())) {
+            files.insert(HP_STYLE.into(), d);
+        }
+    }
+    Ok(files)
+}
+
 /// У стилей из самой игры перед текстом список картинок (путь\0, 8 байт); style_patch ждёт пустой.
 fn no_images(data: &[u8]) -> Option<Vec<u8>> {
     let mut bl = vres::blocks(data);
@@ -2073,8 +2457,12 @@ fn colors_tab(files: &mut vpk::Files, cols: Option<&[[u8; 3]; 4]>, game_pak: &st
         let s = swap(s, "var t = /^(dmg|ammo)/", "var t = /^col[A-Z]/.test(k) ? \"col\" : /^(dmg|ammo)/")?;
         let s = swap(s, "dmg: damageTab };", "dmg: damageTab, col: colorsTab };")?;
         let s = swap(s, "if (tab === \"xh\") hues.forEach(hueTrack);", "if (tab === \"xh\" || tab === \"col\") hues.forEach(hueTrack);")?;
-        let s = swap(s, "swatch.style.backgroundColor = barColor(v / 50);", "swatch.style.backgroundColor = v < 0 ? APPCOL[key] : barColor(v / 50);")?;
-        swap(s, "function hudTab(parent) {", &format!("var APPCOL = {{ {} }};\n  function colorsTab(parent) {{\n    var sec = section(parent, \"Colors\");{rows}\n  }}\n\n  function hudTab(parent) {{", app.join(", ")))
+        let s = swap(s, "PRESETS.forEach(function (p) {", "(/^col[A-Z]/.test(key) ? COLPRE : PRESETS).forEach(function (p) {")?;
+        let s = swap(s, "style.backgroundColor = barColor(p[0] / 50);", "style.backgroundColor = p[0] < 0 ? APPCOL[key] : barColor(p[0] / 50);")?;
+        // последняя плитка всегда градиент: белый, выбранный цвет, чёрный; щелчок открывает полосу тона и яркости
+        let s = swap(s, "if (!preset && seen !== v) { seen = v; swatch.style.backgroundColor = barColor(v / 50); }", "if (seen !== v) { seen = v; var cc = v < 0 ? APPCOL[key] : barColor(v / 50); try { swatch.style.backgroundColor = \"gradient( linear, 0% 0%, 100% 0%, from( #FFFFFF ), color-stop( 0.5, \" + cc + \" ), to( #000000 ) )\"; } catch (x) {} }")?;
+        let s = swap(s, "var RU = {", "var RU = { \"Default (VASU+)\": \"Своё из VASU+\",")?;
+        swap(s, "function hudTab(parent) {", &format!("var COLPRE = [[50, \"White\"], [-1, \"Default (VASU+)\"], [4, \"Red\"], [7, \"Orange\"], [11, \"Yellow\"], [18, \"Green\"], [25, \"Cyan\"], [39, \"Magenta\"]];\n  var APPCOL = {{ {} }};\n  function colorsTab(parent) {{\n    var sec = section(parent, \"Colors\");{rows}\n  }}\n\n  function hudTab(parent) {{", app.join(", ")))
     })?;
     let all: Vec<String> = (0..theme.len()).map(|g| (0..=50).map(|n| live_css(g, n)).collect()).collect();
     for (g, (.., styles)) in theme.iter().enumerate() {
@@ -2087,7 +2475,7 @@ fn colors_tab(files: &mut vpk::Files, cols: Option<&[[u8; 3]; 4]>, game_pak: &st
         }
     }
     let k = "panorama/styles/hudpp_menu.vcss_c";
-    let d = style_patch(files.get(k).ok_or("в HUD++ нет стиля hudpp_menu")?, "\n.HudppTab_col .HudppBodyCol { visibility: visible; }\n.HudppRu .HudppTab { padding: 9px 6px 7px 6px; }\n.HudppRu .HudppTabLabel { font-size: 13px; }\n")?;
+    let d = style_patch(files.get(k).ok_or("в HUD++ нет стиля hudpp_menu")?, "\n.HudppTab_col .HudppBodyCol { visibility: visible; }\n.HudppChipCustom.HudppIsPreset .HudppChipHue { visibility: collapse; }\n.HudppChipCustom.HudppIsPreset .HudppChipColor { visibility: visible; opacity: 1.0; }\n.HudppRu .HudppTab { padding: 9px 6px 7px 6px; }\n.HudppRu .HudppTabLabel { font-size: 13px; }\n")?;
     files.insert(k.into(), d);
     Ok(())
 }
@@ -2129,7 +2517,7 @@ function HudppMuted(name) {
 }
 
 /// Вкладка «Миникарта»: упрощённая (HUD++) или обычная карта игры. Все стили упрощённой висят на классе HudppCleanMM.
-fn minimap_style(files: &mut vpk::Files) -> R<()> {
+fn minimap_style(files: &mut vpk::Files, clean: bool) -> R<()> {
     let mut script = |name: &str, f: &dyn Fn(String) -> R<String>| -> R<()> {
         let k = format!("panorama/scripts/{name}.vjs_c");
         let d = vres::edit_data(files.get(&k).ok_or_else(|| format!("в HUD++ нет {name}"))?, f)?;
@@ -2137,13 +2525,26 @@ fn minimap_style(files: &mut vpk::Files) -> R<()> {
         Ok(())
     };
     script("hudpp_settings", &|s| {
-        let s = swap(s, "var DEFAULTS = {", "var DEFAULTS = {\n    mmClean: true,")?;
+        let s = swap(s, "var DEFAULTS = {", &format!("var DEFAULTS = {{\n    mmClean: {clean},"))?;
         swap(s, "var TOGGLES = {", "var TOGGLES = { mmClean: \"HudppCleanMM\",")
     })?;
     script("hudpp_menu", &|s| {
         let s = swap(s, "var RU = {", "var RU = { \"Map\": \"Карта\", \"Simplified\": \"Упрощённая\", \"Original\": \"Обычная\",")?;
         swap(s, "function minimapTab(parent) {", "function minimapTab(parent) {\n    choiceRow(section(parent, \"\"), { key: \"mmClean\", title: \"Map\", options: [[{ mmClean: true }, \"Simplified\"], [{ mmClean: false }, \"Original\"]] });")
     })
+}
+/// Убирает вкладки из игровой панели: список вкладок один, остальное в скрипте не трогаем.
+fn hide_tabs(files: &mut vpk::Files, hidden: &[&str]) -> R<()> {
+    if hidden.is_empty() {
+        return Ok(());
+    }
+    let k = "panorama/scripts/hudpp_menu.vjs_c";
+    let d = vres::edit_data(files.get(k).ok_or("в HUD++ нет hudpp_menu")?, &|s| {
+        let list = hidden.iter().map(|h| format!("{h}: true")).collect::<Vec<_>>().join(", ");
+        swap(s, "var RESET = {", &format!("TABS = TABS.filter(function (t) {{ return !({{ {list} }})[t[0]]; }});\n  var RESET = {{"))
+    })?;
+    files.insert(k.into(), d);
+    Ok(())
 }
 /// Вкладка «Тайминги» в ESC-меню: напоминания включаются и выключаются прямо в игре.
 fn voice_menu(files: &mut vpk::Files, trig: &[(i64, bool)]) -> R<()> {
@@ -2227,13 +2628,14 @@ mod t {
         let hud = vres::blocks(&files["panorama/styles/hud.vcss_c"]).into_iter().find(|(k, _)| k == "DATA").unwrap().1;
         assert!(String::from_utf8_lossy(&hud).contains(".HudppKS50 #KillStreakText"), "в hud.vcss_c нет стилей килстрика");
         camera_tab(&mut files, 1.75, 1.35, true).unwrap();
-        minimap_style(&mut files).unwrap();
+        minimap_style(&mut files, false).unwrap();
         aspect_fix(&mut files, &std::env::var("VASU_TEST_GAME").unwrap());
         for k in ["hud", "hud_quickbuy", "citadel_hud_hero_shop"] {
             let d = vres::blocks(&files[&format!("panorama/styles/{k}.vcss_c")]).into_iter().find(|(k, _)| k == "DATA").unwrap().1;
             assert!(String::from_utf8_lossy(&d).contains("HudCompactAspect"), "в {k} нет правил 4:3");
         }
         voice_menu(&mut files, &[(120, true), (180, false), (300, true), (480, true)]).unwrap();
+        hide_tabs(&mut files, &["mm", "fov"]).unwrap();
         let mut v = vpk::read("lib/voice_hud.vpk").unwrap();
         let k = "panorama/scripts/timer_audio.vjs_c";
         v.insert(k.into(), voice_script(&v[k], 20).unwrap());
@@ -2317,6 +2719,50 @@ mod t {
         assert!(rebase_gameinfo("nothing", template).is_err());
     }
     #[test]
+    fn config_swap() {
+        let d = std::env::temp_dir().join(format!("vasu-cfg-{}", std::process::id()));
+        fs::create_dir_all(&d).unwrap();
+        let d = slash(&d);
+        if P.read().unwrap().is_none() {
+            let lib = format!("{}/lib", env!("CARGO_MANIFEST_DIR"));
+            *P.write().unwrap() = Some(Paths { app: d.clone(), embedded: false, home: d.clone(), lib, data: d.clone(), pointer: String::new() });
+        }
+        let gi = format!("{d}/gameinfo.gi");
+        let pack = json!({"option": [{"id": "x", "title": "X", "gameinfo": {"r_test": "1"}}]});
+        let mut e = Engine { state: json!({}), pack, game: None, steam: None, citadel: d.clone(), addons: d.clone(), gi: gi.clone(), store_dir: d.clone() };
+        let mine = "mine\n\tConVars\n\t{\n\t\t// CompLock Pack Builder\n\t\t\"r_test\" \"1\"\n\t}\n";
+        fs::write(&gi, mine).unwrap();
+        let theirs = "SearchPaths\n\t{\n\t\t\tGame\t\t\tcitadel\n\t}\nConVars\n\t{\n\t\t\"r_test\" \"2\"\n\t}\n";
+        let mut sel = Sel::new();
+        sel.insert("opt.x".into(), true.into());
+        assert!(e.cfg_put("не конфиг", "bad", &sel, json!([])).is_err() && fs::read_to_string(&gi).unwrap() == mine, "мусор не ставится");
+        let cheat = theirs.replace("\"r_test\" \"2\"", "\"sv_cheats\" \"1\"");
+        assert!(e.cfg_put(&cheat, "cheat", &sel, json!([])).is_err() && fs::read_to_string(&gi).unwrap() == mine, "читы не ставятся");
+        let off = e.cfg_put(theirs, "pro", &sel, json!([{"gb": "Mod/1", "name": "A"}])).unwrap();
+        assert_eq!(e.cfg_mods().len(), 1);
+        let df = e.cfg_diff();
+        assert_eq!((df["changed_n"].as_i64(), df["changed"][0][1].as_str(), df["changed"][0][2].as_str()), (Some(1), Some("1"), Some("2")), "{df}");
+        assert_eq!(e.cfg_match("\"r_test\" \"1\"\n"), vec!["opt.x".to_string()], "файл уже содержит пункт целиком");
+        assert!(e.cfg_match("\"r_test\" \"5\"\n").is_empty());
+        assert_eq!(off, vec![("opt.x".to_string(), Value::Bool(true))], "параметр, который конфиг задаёт сам, выключается");
+        let t = fs::read_to_string(&gi).unwrap();
+        assert!(t.contains("\"r_test\" \"2\"") && t.contains(MARK) && t.contains("citadel/addons"));
+        assert_eq!(e.cfg_name().as_deref(), Some("pro"));
+        // приложение его значение не перетирает, даже если пункт выключен
+        sel.insert("opt.x".into(), false.into());
+        let (_, text, fresh) = e.next_gameinfo(&sel).unwrap();
+        assert!(!fresh && text.contains("\"r_test\" \"2\""), "{text}");
+        assert_eq!(e.cfg_back().unwrap(), vec![("opt.x".to_string(), Value::Bool(true))]);
+        assert_eq!(fs::read_to_string(&gi).unwrap(), mine, "свой файл вернулся байт в байт");
+        assert!(e.cfg_name().is_none());
+        // набор параметров без блока ConVars вносится в текущий файл
+        e.cfg_put("\"r_a\" \"1\"\n\"r_b\" \"2\"\n\"r_c\" \"3\"\n", "snip", &sel, json!([])).unwrap();
+        let t = fs::read_to_string(&gi).unwrap();
+        assert!(t.starts_with("mine") && t.contains("\"r_a\" \"1\"") && t.contains("\"r_c\" \"3\""), "{t}");
+        e.cfg_back().unwrap();
+        fs::remove_dir_all(&d).unwrap();
+    }
+    #[test]
     fn wiped() {
         let d = std::env::temp_dir().join(format!("vasu-wiped-{}", std::process::id()));
         fs::create_dir_all(&d).unwrap();
@@ -2398,5 +2844,52 @@ mod extras_test {
     fn extras_and_bundled_are_seeds() {
         assert!(super::EXTRAS.iter().all(|n| super::SEEDS.iter().any(|s| s.2 == *n)));
         assert!(super::BUNDLED.iter().all(|b| super::SEEDS.iter().any(|s| s.0 == b.0)));
+    }
+}
+
+#[cfg(test)]
+mod real_presets {
+    use super::*;
+
+    /// Скачанные готовые конфиги (папка в VASU_PRESETS) ставятся и откатываются; без переменной тест пропускается.
+    /// на настоящей игре: VASU_TEST_GAME=.../citadel/pak01_dir.vpk cargo test -- --ignored rect_numbers
+    #[test]
+    #[ignore]
+    fn rect_numbers() {
+        let game = std::env::var("VASU_TEST_GAME").unwrap();
+        let mask = concat!(env!("CARGO_MANIFEST_DIR"), "/lib/hpbar_rect.vpk");
+        let files = super::rect_bar(mask, &game, true).unwrap();
+        assert_eq!(files.len(), 2);
+        let d = vres::blocks(&files[super::HP_STYLE]).into_iter().find(|(k, _)| k == "DATA").unwrap().1;
+        assert_eq!(d[..4], crc32fast::hash(&d[6..]).to_le_bytes());
+        assert!(String::from_utf8_lossy(&d).contains("#UnitHealthbarValue"));
+        assert_eq!(super::rect_bar(mask, &game, false).unwrap().len(), 1);
+    }
+    #[test]
+    fn install_each() {
+        let Ok(dir) = std::env::var("VASU_PRESETS") else { return };
+        let d = std::env::temp_dir().join(format!("vasu-real-{}", std::process::id()));
+        fs::create_dir_all(&d).unwrap();
+        let d = slash(&d);
+        if P.read().unwrap().is_none() {
+            let lib = format!("{}/lib", env!("CARGO_MANIFEST_DIR"));
+            *P.write().unwrap() = Some(Paths { app: d.clone(), embedded: false, home: d.clone(), lib, data: d.clone(), pointer: String::new() });
+        }
+        let gi = format!("{d}/gameinfo.gi");
+        let mine = "mine\n\tSearchPaths\n\t{\n\t\tGame\t\tcitadel\n\t}\n\tConVars\n\t{\n\t\t// CompLock Pack Builder\n\t\t\"r_test\" \"1\"\n\t}\n";
+        let mut e = Engine { state: json!({}), pack: json!({}), game: None, steam: None, citadel: d.clone(), addons: d.clone(), gi: gi.clone(), store_dir: d.clone() };
+        for f in fs::read_dir(dir).unwrap().flatten() {
+            fs::write(&gi, mine).unwrap();
+            let t = fs::read_to_string(f.path()).unwrap();
+            let r = e.cfg_put(&t, "x", &Sel::new(), json!([]));
+            let name = f.file_name().to_string_lossy().into_owned();
+            println!("{name}: install={:?}", r.as_ref().map(|o| o.len()));
+            r.unwrap();
+            let now = fs::read_to_string(&gi).unwrap();
+            assert!(now.contains(MARK) && now.contains("citadel/addons"), "{name}");
+            e.cfg_back().unwrap();
+            assert_eq!(fs::read_to_string(&gi).unwrap(), mine, "{name}");
+        }
+        fs::remove_dir_all(&d).unwrap();
     }
 }
