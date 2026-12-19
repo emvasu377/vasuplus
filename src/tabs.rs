@@ -27,11 +27,26 @@ impl Main {
             f(self, ui, right);
         });
     }
-    /// Пока стоит чужой конфиг: что у вас было до него.
+    /// Пока стоит чужой конфиг: что задано в нём и что было у вас. Отличия цветом: включил зелёным, выключил жёлтым.
     fn was_line(&self, ui: &mut Ui, k: &str) {
-        if let Some(on) = self.eng.cfg_was(k) {
-            ui.label(tb(if on { "До конфига: включено" } else { "До конфига: выключено" }, 11.0, MUT));
+        let tr = crate::i18n::tr;
+        let word = |on: bool| tr(if on { "включено" } else { "выключено" });
+        let num = |v: &Value| v.as_f64().map_or_else(|| v.to_string(), |x| format!("{}", (x * 100.0).round() / 100.0));
+        let slider = k == "view.dist" || k == "fov.auto";
+        let was = if slider { self.eng.cfg_old(k).map(|v| num(&v)) } else { self.eng.cfg_was(k).map(word) };
+        let Some(was) = was else { return };
+        let says = self.eng.cfg_says(k).map(|v| v.as_bool().map_or_else(|| (num(&v), true), |on| (word(on), on)));
+        if let (Some((v, on)), Some(n)) = (says, self.eng.cfg_who()) {
+            let c = if v == was { MUT } else if on { GOOD } else { WARN };
+            ui.horizontal_wrapped(|ui| {
+                ui.spacing_mut().item_spacing.x = 4.0;
+                ui.label(tb("В конфиге", 12.0, c));
+                // ник крупнее и на плашке, чтобы было видно, чей конфиг
+                ui.label(egui::RichText::new(format!(" {n} ")).font(crate::ui::bold(14.0)).color(Color32::WHITE).background_color(ACC));
+                ui.label(egui::RichText::new(v).font(crate::ui::bold(13.0)).color(c));
+            });
         }
+        ui.label(tb(format!("{}: {was}", tr("У вас было")), 11.0, MUT));
     }
     /// Что сейчас с пунктом: стоит он в игре или нет, и ждёт ли переключение «Применить».
     fn state_line(&self, k: &str) -> (&'static str, Color32) {
@@ -98,7 +113,7 @@ impl Main {
                     }
                     ui.add(egui::Label::new(rich(&short(&tr(c.text)), 12.5, hex(0xc4b8bf))).wrap());
                     if !c.warn.is_empty() {
-                        ui.add(egui::Label::new(egui::RichText::new(format!("⚠ {}", short(&tr(c.warn)))).font(font(11.5)).color(WARN)).wrap());
+                        ui.add(egui::Label::new(egui::RichText::new(format!("⚠ {}", short(&tr(c.warn)))).font(crate::ui::bold(11.5)).color(WARN)).wrap());
                     }
                     self.was_line(ui, key);
                     // статус и тумблер прижаты к низу плитки, у всех плиток ряда на одной линии
@@ -321,7 +336,7 @@ pub fn tab_packs(m: &mut Main, ui: &mut Ui) {
     let (base, opt) = (arr(&p, "base"), arr(&p, "option"));
     let (hud, gi) = (find(base, "hud"), find(base, "gameinfo"));
     m.banner(ui, "Оптимизация", "Настройки из паков CompLock (deadlockconfig.com). Сначала всё, что даёт FPS, по группам; ниже удобства, которые почти не влияют на кадры. Наведите на плитку: там полное описание.");
-    if let Some(n) = m.eng.cfg_name() {
+    if let Some(n) = m.eng.cfg_who() {
         wrap(ui, format!("Стоит чужой конфиг «{n}»: его параметры приложение не трогает. Свой gameinfo.gi можно вернуть во вкладке «Конфиги»."), 13.0, ACCT);
     }
     if btn(ui, "Обновить данные паков").clicked() {
@@ -376,6 +391,7 @@ pub fn tab_packs(m: &mut Main, ui: &mut Ui) {
                     ui.label(t("вручную:", 13.0, MUT));
                     m.number(ui, "view.dist", 2000.0, 20000.0, 500.0, true, &|v| format!("{v:.0}"));
                 });
+                m.was_line(ui, "view.dist");
                 ui.add_space(4.0);
                 ui.add(egui::Label::new(t("Больше значение: дальние здания и герои видны дальше, но FPS может немного упасть. Меньше: дальнее обрезается, FPS чуть выше. В игре без модов: 4500 для размера карты и 6000 для дальности.", 12.0, MUT)).wrap());
             });
@@ -394,7 +410,7 @@ pub fn tab_packs(m: &mut Main, ui: &mut Ui) {
             "Способности, предметы, взрывы и подбираемые предметы теряют свечение, вспышки, искры и дым; боссы только когда стоят или умирают. \
 На карте пропадают туман, пар, дым и блики фонарей, при движении нет пыли, а оставшиеся декорации рисуют вдвое меньше частиц. \
 Формы и предупреждающие кольца остаются. Ниже можно включить урезание отдельно для каждой группы.\nАвтор: HoppCX и jcStani")
-            .badges(Main::gain_badges(&pp, ch.as_ref())), None, |m, ui, r| {
+            .warn("Будет плохо видно 1-й спелл Paige и огненную дорожку Infernus.").badges(Main::gain_badges(&pp, ch.as_ref())), None, |m, ui, r| {
             if r {
                 let o: Vec<(&str, &str)> = popts.iter().map(|(a, b)| (a.as_str(), b.as_str())).collect();
                 m.seg_key(ui, "particles", &o);
@@ -404,7 +420,8 @@ pub fn tab_packs(m: &mut Main, ui: &mut Ui) {
         });
         tiles(ui, |ui| {
             for (gid, title, text, _) in catalog::PGROUPS {
-                m.tile(ui, Card::new(title, text), &format!("part.{gid}"));
+                let w = if *gid == "abil" { "Будет плохо видно 1-й спелл Paige и огненную дорожку Infernus." } else { "" };
+                m.tile(ui, Card::new(title, text).warn(w), &format!("part.{gid}"));
             }
         });
     });
@@ -547,6 +564,7 @@ jcStani: лёгкие полоски без скриптов, синие у со
                 ui.label(t("Впишите число и нажмите Enter, или − и +", 12.0, MUT));
             });
             ui.add_space(6.0);
+            m.was_line(ui, "fov.auto");
             wrap(ui, "Стандарт игры ≈ 1.78 на 16:9. Пак CompLock: 2.15.", 13.0, MUT);
             ui.add_space(4.0);
             ui.horizontal_wrapped(|ui| {
@@ -711,6 +729,9 @@ pub fn tab_cfg(m: &mut Main, ui: &mut Ui) {
         if act_tile(ui, "Сохранить мой конфиг", "Ваш gameinfo.gi и список включённых модов с GameBanana в один файл .vasucfg. Сами моды в файл не кладутся.", "Сохранить →", false) {
             m.cfg_export();
         }
+        if act_tile(ui, "Архив для ручной установки", "Ваши gameinfo.gi, video.txt и все моды из addons в одном zip. Тот, кому вы его дадите, поставит всё руками, без VASU+.", "Выгрузить архив →", false) {
+            m.cfg_export_archive();
+        }
         if act_tile(ui, "Опубликовать на GameBanana", "Одно нажатие: архив и описание (что изменено в gameinfo.gi, какие файлы) готовы, откроется страница загрузки GameBanana. Нужна ваша учётная запись, сайт сам попросит войти.", "Выгрузить →", false) {
             m.cfg_publish();
         }
@@ -718,10 +739,11 @@ pub fn tab_cfg(m: &mut Main, ui: &mut Ui) {
     let d = m.eng.cfg_diff();
     if name.is_some() && !d.is_null() {
         ui.add_space(8.0);
-        let txt = format!("Значений изменено: {}, параметров добавлено: {}, убрано: {}. Сравнение с вашим прежним файлом.", d["changed_n"], d["added"], d["removed"]);
+        let who = m.eng.cfg_who().unwrap_or_default();
+        let txt = format!("Это изменения из конфига «{who}». Значений изменено: {}, параметров добавлено: {}, убрано: {}. Сравнение с вашим прежним файлом.", d["changed_n"], d["added"], d["removed"]);
         tiles(ui, |ui| {
             if act_tile(ui, "Что изменилось в gameinfo.gi", &txt, "Показать список →", true) {
-                let mut s = String::from("Было → стало (первые 80 значений):");
+                let mut s = format!("Это изменения из конфига «{who}».\nБыло → стало (первые 80 значений):");
                 for c in d["changed"].as_array().into_iter().flatten() {
                     s += &format!("\n{}: {} → {}", c[0].as_str().unwrap_or(""), c[1].as_str().unwrap_or(""), c[2].as_str().unwrap_or(""));
                 }
@@ -729,7 +751,9 @@ pub fn tab_cfg(m: &mut Main, ui: &mut Ui) {
             }
         });
     }
-    let off = m.eng.cfg_off();
+    let mut off = m.eng.cfg_off();
+    // FOV из чужого конфига не выключен, а заменён его значением
+    off.retain(|(k, _)| !(k == "fov.auto" && m.eng.cfg_says("fov").is_some()));
     if name.is_some() && !off.is_empty() {
         ui.add_space(10.0);
         ui.label(tb("Выключено из-за конфига: нажмите, чтобы открыть пункт", 15.0, TXT));
@@ -983,18 +1007,53 @@ pub fn theme_cards(m: &mut Main, ui: &mut Ui) {
     heading(ui, "HUD", "Поверх HUD++ из CompLock");
     m.card(ui, Card::new("Custom HUD colors", "Крупные патроны, дуги стамины и круги способностей в мягкой гамме, цвета можно выбрать свои. Заменяет несколько файлов стилей HUD, \
 работает вместе с HUD++ и без него."), Some("theme"), |m, ui, r| if !r { m.shots(ui, "theme") });
-    if !m.b("theme") {
-        return;
+    let mut rows: Vec<(&str, &str, &str)> = vec![("col.orb", "Цвет летящих душ", "#2DEC9F")];
+    if m.s("hud") != "off" {
+        rows.extend([("col.colT1", "Цвет плашек левой команды", "#D4860B"), ("col.colT2", "Цвет плашек правой команды", "#4D75C3"),
+                     ("col.colSo", "Цвет душ", "#99FFD6"), ("col.colLv", "Цвет колбы уровня", "#99FFD6"),
+                     ("col.colB1", "Фон портретов левой команды", "#D4860B"), ("col.colB2", "Фон портретов правой команды", "#4D75C3")]);
     }
-    for (key, label) in [("theme.abil", "Цвет способностей"), ("theme.stam", "Цвет стамины"), ("theme.ammo", "Цвет патронов"), ("theme.points", "Цвет прокачки способностей")] {
-        m.card(ui, Card::new(label, ""), None, |m, ui, r| if r {
-            let c = egui::Color32::from_hex(&m.s(key)).unwrap_or(egui::Color32::from_rgb(255, 158, 192));
-            let mut rgb = [c.r(), c.g(), c.b()];
-            if egui::color_picker::color_edit_button_srgb(ui, &mut rgb).changed() {
-                m.set(key, format!("#{:02x}{:02x}{:02x}", rgb[0], rgb[1], rgb[2]));
+    if m.b("theme") {
+        rows.extend([("theme.abil", "Цвет способностей", ""), ("theme.stam", "Цвет стамины", ""), ("theme.ammo", "Цвет патронов", ""), ("theme.points", "Цвет прокачки способностей", "")]);
+    }
+    for (key, label, game) in rows {
+        let note = if key == "col.orb" { "Вражеские души тоже могут сменить оттенок: проверьте в игре." } else { "" };
+        m.card(ui, Card::new(label, note), None, |m, ui, r| if r {
+            let own = m.s(key);
+            // у цветов темы пустого значения нет: «как было» ставит розовый из набора
+            if let Some(c) = swatches(ui, &own, if game.is_empty() { "#ff9ec0" } else { game }) {
+                m.set(key, if c.is_empty() && game.is_empty() { "#ff9ec0".to_string() } else { c });
             }
         });
     }
+}
+
+/// Палитра как в меню игры. Выдаёт "#rrggbb" нажатого квадратика, "" для первого («как было»).
+fn swatches(ui: &mut Ui, own: &str, game: &str) -> Option<String> {
+    const CELL: f32 = 22.0;
+    let (area, _) = ui.allocate_exact_size(egui::vec2(CELL * 15.0, CELL * 2.0), egui::Sense::hover());
+    let mut picked = None;
+    for (i, n) in crate::engine::SWATCHES.iter().enumerate() {
+        let hex = u32::try_from(*n).ok().map(|n| {
+            let c = crate::engine::color_of(n);
+            format!("#{:02x}{:02x}{:02x}", c[0], c[1], c[2])
+        });
+        let cell = egui::Rect::from_min_size(area.min + egui::vec2((i % 15) as f32 * CELL, (i / 15) as f32 * CELL), egui::vec2(CELL, CELL));
+        let r = ui.interact(cell, ui.id().with(("swatch", i)), egui::Sense::click());
+        let color = egui::Color32::from_hex(hex.as_deref().unwrap_or(game)).unwrap_or(egui::Color32::WHITE);
+        ui.painter().rect_filled(cell.shrink(3.0), 3.0, color);
+        if hex.is_none() {
+            ui.painter().line_segment([cell.shrink(3.0).left_bottom(), cell.shrink(3.0).right_top()], egui::Stroke::new(2.0, egui::Color32::from_gray(30)));
+        }
+        // у цветов темы «как было» записано самим розовым
+        if own.eq_ignore_ascii_case(hex.as_deref().unwrap_or("")) || (hex.is_none() && own.eq_ignore_ascii_case(game)) || r.hovered() {
+            ui.painter().rect_stroke(cell.shrink(1.0), 4.0, egui::Stroke::new(2.0, egui::Color32::WHITE), egui::StrokeKind::Inside);
+        }
+        if r.clicked() {
+            picked = Some(hex.unwrap_or_default());
+        }
+    }
+    picked
 }
 
 pub fn voice_cards(m: &mut Main, ui: &mut Ui) {

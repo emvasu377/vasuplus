@@ -1100,7 +1100,8 @@ impl Engine {
         let mmclean = b(sel, "mm.clean");
         let hidden: Vec<&'static str> = catalog::HUD_TABS.iter().filter(|t| !bd(sel, &format!("tab.{}", t.0), true)).map(|t| t.0).collect();
         let lead = sel.get("voice.lead").and_then(Value::as_f64).unwrap_or(20.0) as i64;
-        if hudfile.is_some() || theme {
+        let orb = Some(st(sel, "col.orb")).filter(|v| !v.is_empty()).map(rgb);
+        if hudfile.is_some() || theme || orb.is_some() {
             let want = if hudfile.is_some() { Self::hud_want(sel) } else { vec![] };
             let crc = hudfile.map(|h| self.part0(h)["crc"].to_string()).unwrap_or_default();
             let mode = match st(sel, "hud") { "cumulative" => 1, "hidden" => 2, _ => 0 };
@@ -1110,10 +1111,12 @@ impl Engine {
             // тема берёт стили из самой игры: после обновления игры ключ меняется и пак пересобирается
             let game_stamp = fs::metadata(&game_ui).and_then(|m| m.modified()).ok();
             let cols: [[u8; 3]; 4] = THEME_COLORS.map(|(k, ..)| rgb(st(sel, k)));
+            // пустая настройка = как в игре
+            let stat: [Option<[u8; 3]>; 6] = STAT_COLORS.map(|s| Some(st(sel, &format!("col.{}", s.1))).filter(|v| !v.is_empty()).map(rgb));
             let vin = st(sel, "vin") != "off" && !(b(sel, "vin.zoom.std") && st(sel, "vin.scope") == "std");
             let fov = if b(sel, "fov.auto") { 1.75 } else { f(sel, "fov").max(1.75) };
             let zoom = if b(sel, "vin.zoom.std") { 3.5 } else { f(sel, "vin.zoom") };
-            let key = format!("hud27|{hidden:?}|{mmclean}|{vin}|{fov}|{zoom}|{cols:?}|{game_stamp:?}|{ru}|{mode}|{size}|{still}|{}|{crc}|{theme}|{voice}|{:?}|{lead}|{:?}|{}", hudfile.unwrap_or("None"), if voice { trig.clone() } else { vec![] }, want,
+            let key = format!("hud35|{orb:?}|{stat:?}|{hidden:?}|{mmclean}|{vin}|{fov}|{zoom}|{cols:?}|{game_stamp:?}|{ru}|{mode}|{size}|{still}|{}|{crc}|{theme}|{voice}|{:?}|{lead}|{:?}|{}", hudfile.unwrap_or("None"), if voice { trig.clone() } else { vec![] }, want,
                               self.libsig(&["theme_pink.vpk", "voice_hud.vpk"]));
             let lib = lib.clone();
             let trig = trig.clone();
@@ -1145,7 +1148,7 @@ impl Engine {
                     damage_tab(&mut files, mode, size, still)?;
                     menu_ru(&mut files, ru)?;
                     ammo_size(&mut files, theme)?;
-                    colors_tab(&mut files, theme.then_some(&cols), &game_ui)?;
+                    colors_tab(&mut files, theme.then_some(&cols), &stat, &game_ui)?;
                     camera_tab(&mut files, fov, zoom, vin)?;
                     minimap_style(&mut files, mmclean)?;
                     aspect_fix(&mut files, &game_ui);
@@ -1154,8 +1157,16 @@ impl Engine {
                     }
                     hide_tabs(&mut files, &hidden)?;
                 }
+                if let Some(c) = orb {
+                    // игра сменила формат эффектов: HUD всё равно собирается, без цвета душ
+                    match crate::souls::pack(&game_ui, c) {
+                        Ok(p) => files.extend(p),
+                        Err(e) if files.is_empty() => return Err(e),
+                        Err(_) => {}
+                    }
+                }
                 vpk::write(dst, &files)
-            }), if hudfile.is_some() { "HUD++ и тема".into() } else { "Custom HUD colors".into() }));
+            }), if hudfile.is_some() { "HUD++ и тема".into() } else if theme { "Custom HUD colors".into() } else { "цвет душ".into() }));
         }
         for o in arr(&self.pack, "option") {
             let id = vs(o, "id").to_string();
@@ -1515,10 +1526,28 @@ impl Engine {
         self.state.get("cfg").and_then(|c| c.get("name")).and_then(Value::as_str).map(String::from)
     }
 
+    /// Чей конфиг стоит: ник автора из файла, а без него имя конфига.
+    pub fn cfg_who(&self) -> Option<String> {
+        let a = self.state.get("cfg").and_then(|c| c.get("author")).and_then(Value::as_str).map(str::trim).filter(|a| !a.is_empty());
+        a.map(String::from).or_else(|| self.cfg_name())
+    }
+
     /// Пункты выбора, выключенные конфигом: ключ -> прежнее значение.
     pub fn cfg_off(&self) -> Vec<(String, Value)> {
         let o = self.state.get("cfg").and_then(|c| c.get("off")).and_then(Value::as_object);
         o.map(|o| o.iter().map(|(k, v)| (k.clone(), v.clone())).collect()).unwrap_or_default()
+    }
+
+    /// Что задаёт сам чужой конфиг: включён пункт или нет, либо значение ползунка. None: конфиг про это не говорит.
+    pub fn cfg_says(&self, k: &str) -> Option<Value> {
+        let k = if k == "fov.auto" { "fov" } else { k };
+        self.state.get("cfg").and_then(|c| c.get("says")).and_then(|s| s.get(k)).cloned()
+    }
+
+    /// Ваше значение ползунка до чужого конфига.
+    pub fn cfg_old(&self, k: &str) -> Option<Value> {
+        let k = if k == "fov.auto" { "fov" } else { k };
+        self.state.get("cfg").and_then(|c| c.get("was")).and_then(|w| w.get(k)).cloned()
     }
 
     /// Был ли пункт включён у вас до чужого конфига. None: конфиг не стоит.
@@ -1539,9 +1568,26 @@ impl Engine {
     pub fn cfg_match(&self, text: &str) -> Vec<String> {
         let have = cvar_map(text);
         self.cvar_owners().into_iter()
-            .filter(|(k, cvs)| k != "fov.auto" && !cvs.is_empty() && cvs.iter().all(|(c, v)| have.get(c).is_some_and(|h| same_val(h, v))))
+            // TEX_CVARS приложение не пишет при keep.tex: их отсутствие пункт не отменяет
+            .filter(|(k, cvs)| k != "fov.auto" && !cvs.is_empty() && cvs.iter().filter(|c| !TEX_CVARS.contains(&c.0.as_str())).all(|(c, v)| have.get(c).is_some_and(|h| same_val(h, v))))
             .map(|(k, _)| k)
             .collect()
+    }
+
+    /// Значения ползунков, которые задаёт чужой файл: FOV и дальность прорисовки.
+    pub fn cfg_values(&self, text: &str) -> Vec<(String, Value)> {
+        let have = cvar_map(text);
+        let num = |c: &str| have.get(c).and_then(|v| v.trim().parse::<f64>().ok());
+        let mut out: Vec<(String, Value)> = Vec::new();
+        let gi = by_id(arr(&self.pack, "base"), "gameinfo");
+        if let Some(v) = gi.and_then(|g| g.get("fov")).and_then(|f| f.get("cvar")).and_then(Value::as_str).and_then(num) {
+            out.push(("fov".into(), v.into()));
+            out.push(("fov.auto".into(), false.into()));
+        }
+        if let Some(v) = num("r_farz") {
+            out.push(("view.dist".into(), (v.round() as i64).into()));
+        }
+        out
     }
 
     /// Пункты выбора и параметры gameinfo.gi, которыми они управляют.
@@ -1613,6 +1659,51 @@ impl Engine {
         (ch, add)
     }
 
+    /// Пункты, включённые по файлу конфига (чтобы «Вернуть» их выключило), и отметка «уже в игре» для всех переключённых.
+    pub fn cfg_synced(&mut self, on: &[String], changed: &Sel) {
+        if self.state["cfg"].is_object() {
+            let mut all = self.state["cfg"]["on"].as_array().cloned().unwrap_or_default();
+            all.extend(on.iter().map(|k| Value::from(k.clone())).filter(|k| !all.contains(k)).collect::<Vec<_>>());
+            self.state["cfg"]["on"] = all.into();
+        }
+        if let Some(a) = self.state.get_mut("applied").and_then(Value::as_object_mut) {
+            a.extend(changed.clone());
+        }
+        self.save();
+    }
+
+    /// Архив для установки руками, без VASU+: gameinfo.gi, video.txt и все .vpk из addons по папкам игры. Выдаёт число .vpk.
+    pub fn export_archive(&self, to: &Path) -> R<usize> {
+        use std::io::Write;
+        const README: &str = "Как поставить без VASU+\r\n1. Закройте Deadlock.\r\n2. Сохраните свои gameinfo.gi, video.txt и папку addons.\r\n3. Скопируйте папку citadel в папку игры steamapps/common/Deadlock/game с заменой файлов.\r\nvideo.txt хранит чужое разрешение экрана и видеокарту: после запуска проверьте настройки графики.\r\n\r\nManual install\r\n1. Close Deadlock.\r\n2. Back up your gameinfo.gi, video.txt and the addons folder.\r\n3. Copy the citadel folder into steamapps/common/Deadlock/game, replacing files.\r\nvideo.txt carries the author's resolution and GPU: check the video settings after launch.\r\n";
+        let mut files = vec![("citadel/gameinfo.gi".to_string(), self.gi.clone())];
+        if let Some(v) = self.video_files().into_iter().next() {
+            files.push(("citadel/cfg/video.txt".into(), v));
+        }
+        let mut vpks: Vec<String> = fs::read_dir(&self.addons).map(|rd| rd.flatten().filter_map(|d| d.file_name().into_string().ok()).filter(|f| f.to_lowercase().ends_with(".vpk")).collect()).unwrap_or_default();
+        vpks.sort();
+        files.extend(vpks.iter().map(|f| (format!("citadel/addons/{f}"), format!("{}/{f}", self.addons))));
+        let r = (|| -> std::io::Result<()> {
+            let mut w = zip::ZipWriter::new(fs::File::create(to)?);
+            // без сжатия: .vpk почти не жмутся, а так большая сборка пишется за секунды
+            let o = zip::write::SimpleFileOptions::default().compression_method(zip::CompressionMethod::Stored);
+            w.start_file("README.txt", o)?;
+            w.write_all(README.as_bytes())?;
+            for (name, path) in &files {
+                let mut f = fs::File::open(path)?;
+                w.start_file(name.as_str(), o.large_file(f.metadata()?.len() >= u32::MAX as u64))?;
+                std::io::copy(&mut f, &mut w)?;
+            }
+            w.finish()?;
+            Ok(())
+        })();
+        if let Err(e) = r {
+            let _ = fs::remove_file(to);
+            return Err(e.to_string());
+        }
+        Ok(vpks.len())
+    }
+
     /// Моды, которые автор приложил к конфигу.
     pub fn cfg_mods(&self) -> Vec<Value> {
         self.state.get("cfg").and_then(|c| c.get("mods")).and_then(Value::as_array).cloned().unwrap_or_default()
@@ -1662,6 +1753,7 @@ impl Engine {
         if self.cfg_name().is_none() || !Path::new(&self.mine_path()).is_file() {
             fs::write(self.mine_path(), &cur).map_err(|e| e.to_string())?;
         }
+        let whole = snippet.is_none();
         let theirs = snippet.unwrap_or_else(|| cvar_map(&text));
         let same = same_val;
         let owners = self.cvar_owners();
@@ -1671,10 +1763,24 @@ impl Engine {
             if same(&v, t) {
                 continue;
             }
-            for (key, _) in owners.iter().filter(|o| o.1.iter().any(|c| c.0 == k)) {
+            for (key, _) in owners.iter().filter(|o| o.1.iter().any(|c| c.0 == k && !same(&c.1, t))) {
                 let on = if key == "fov.auto" { !b(sel, key) } else { bd(sel, key, key.starts_with("eng.") || key == "phys.props") };
                 if on && !off.iter().any(|o| &o.0 == key) {
                     off.push((key.clone(), Value::Bool(key != "fov.auto")));
+                }
+            }
+        }
+        // файл встал целиком: пункт, чьих параметров в нём нет, в игре не действует и показывается выключенным
+        // (пункты с паком не трогаем: пак ставится и без параметра)
+        if whole {
+            for (key, cvs) in &owners {
+                let pak = key.strip_prefix("opt.").and_then(|id| by_id(arr(&self.pack, "option"), id)).is_some_and(|o| o.get("pak").is_some());
+                if key == "fov.auto" || pak || cvs.is_empty() || !bd(sel, key, key.starts_with("eng.") || key == "phys.props") {
+                    continue;
+                }
+                let skip = bd(sel, "keep.tex", true);
+                if !cvs.iter().filter(|c| !(skip && TEX_CVARS.contains(&c.0.as_str()))).all(|(c, v)| theirs.get(c).is_some_and(|t| same(v, t))) && !off.iter().any(|o| &o.0 == key) {
+                    off.push((key.clone(), true.into()));
                 }
             }
         }
@@ -1700,7 +1806,24 @@ impl Engine {
         let added = theirs.keys().filter(|k| !old.contains_key(*k)).count();
         let removed = old.keys().filter(|k| !theirs.contains_key(*k)).count();
         let diff = json!({"changed": ch.iter().take(80).map(|c| json!([c.0, c.1, c.2])).collect::<Vec<_>>(), "changed_n": ch.len(), "added": added, "removed": removed});
-        self.state["cfg"] = json!({"name": name, "keep": keep, "off": prior, "mods": mods, "diff": diff, "was": was});
+        let mut says = Map::new();
+        for (key, cvs) in &owners {
+            let pak = key.strip_prefix("opt.").and_then(|id| by_id(arr(&self.pack, "option"), id)).is_some_and(|o| o.get("pak").is_some());
+            let own: Vec<_> = cvs.iter().filter(|c| !TEX_CVARS.contains(&c.0.as_str())).collect();
+            // набор параметров без ConVars говорит только о том, что в нём перечислено
+            if key == "fov.auto" || pak || own.is_empty() || !(whole || own.iter().any(|c| theirs.contains_key(&c.0))) {
+                continue;
+            }
+            says.insert(key.clone(), own.iter().all(|c| theirs.get(&c.0).is_some_and(|t| same(&c.1, t))).into());
+        }
+        for (k, v) in self.cfg_values(foreign) {
+            says.insert(k, v);
+        }
+        if whole {
+            says.insert("fog.off".into(), (!Regex::new(r"(?m)^[ \t]*(?:NonTexturedGradientFog|CubemapFog|VolumetricFog)[ \t]+1\b").unwrap().is_match(&text)).into());
+        }
+        let turned = self.state.get("cfg").and_then(|c| c.get("on")).cloned().unwrap_or_else(|| json!([]));
+        self.state["cfg"] = json!({"name": name, "keep": keep, "off": prior, "on": turned, "says": says, "mods": mods, "diff": diff, "was": was});
         self.save();
         Ok(off)
     }
@@ -1719,7 +1842,18 @@ impl Engine {
             return Err("Копия вашего gameinfo.gi не найдена. «Сбросить» вернёт файл к состоянию до приложения.".into());
         }
         fs::copy(&mine, &self.gi).map_err(|e| e.to_string())?;
-        let prior = self.cfg_off();
+        let mut prior = self.cfg_off();
+        let turned = self.state["cfg"].get("on").and_then(Value::as_array).cloned().unwrap_or_default();
+        for k in turned.iter().filter_map(Value::as_str) {
+            if !prior.iter().any(|p| p.0 == k) {
+                prior.push((k.to_string(), false.into()));
+            }
+        }
+        for p in prior.iter_mut() {
+            if let Some(w) = self.state["cfg"].get("was").and_then(|w| w.get(&p.0)) {
+                p.1 = w.clone();
+            }
+        }
         let _ = fs::remove_file(&mine);
         self.state["cfg"] = Value::Null;
         self.save();
@@ -2364,6 +2498,24 @@ fn bar_color(t: f32) -> [u8; 3] {
     [0, 1, 2].map(|c| (a.1[c] + (b.1[c] - a.1[c]) * f).round() as u8)
 }
 
+/// Номера цветов в меню игры: 0..50 это полоса bar_color, дальше 12 тонов по 4 яркости по 6 насыщенностей (colOf в menu_colors.js).
+const COLOR_MAX: u32 = 50 + 12 * 24;
+
+/// Квадратики палитры (номера color_of), два ряда по 15; -1 = как было.
+pub const SWATCHES: [i32; 30] = [-1, 51, 63, 56, 80, 104, 128, 152, 176, 200, 224, 248, 272, 296, 320, 69, 57, 62, 53, 77, 101, 125, 149, 173, 197, 221, 245, 269, 293, 317];
+
+pub fn color_of(n: u32) -> [u8; 3] {
+    if n <= 50 {
+        return bar_color(n as f32 / 50.0);
+    }
+    let i = n - 51;
+    let (h, s, v) = ((i / 24 * 30) as f32, (i % 6) as f32 / 5.0, [1.0, 0.75, 0.55, 0.35][(i % 24 / 6) as usize]);
+    [5.0, 3.0, 1.0].map(|o: f32| {
+        let k = (o + h / 60.0) % 6.0;
+        (255.0 * (v - v * s * k.min(4.0 - k).clamp(0.0, 1.0))).round() as u8
+    })
+}
+
 /// Правила одной группы цвета под классом на корне HUD: меню игры включает их без перезапуска.
 fn live_css(group: usize, n: u32) -> String {
     let p = format!(".{}{n}", THEME_COLORS[group].1);
@@ -2391,7 +2543,7 @@ fn live_css(group: usize, n: u32) -> String {
         // мигание плашки задано анимацией, поэтому у каждого цвета своя
         css += &format!("\n@keyframes 'VasuPts{n}' {{ 0% {{ wash-color: #ff9ec080; }} 50% {{ wash-color: #ff9ec0; }} 100% {{ wash-color: #ff9ec080; }} }}\n{p} .canAffordUpgrade .upgradeReadyFlash, {p} .ability_upgrade_available:hover .canAffordUpgrade .upgradeReadyFlash {{ animation-name: VasuPts{n}; }}");
     }
-    tint(&css, bar_color(n as f32 / 50.0))
+    tint(&css, color_of(n))
 }
 
 /// Своя полоска здоровья: класс и ключ в меню, строка, цвет игры для образца.
@@ -2399,11 +2551,47 @@ fn live_css(group: usize, n: u32) -> String {
 const HP_COLORS: [(&str, &str, &str, &str); 5] = [("HudppHF", "colHpF", "Health frame", "#142304"), ("HudppHL", "colHpL", "Health fill", "#FFEFD7"),
     ("HudppKS", "colKs", "Killstreak", "#F69431"), ("HudppSI", "colSi", "Status icons", "#FFFFFF"), ("HudppRL", "colRl", "Reload ring", "#FFFFFF")];
 
+/// Верхняя панель, души и колба уровня внизу слева: класс и ключ в меню, строка, цвет игры для образца, стиль и правила ({c} = цвет).
+const STAT_COLORS: [(&str, &str, &str, &str, &str, &[(&str, &str)]); 6] = [
+    ("HudppT1", "colT1", "Left team plates", "#D4860B", "citadel_hud_top_bar", &[(".team1 CitadelHudTopBarPlayer:not(.KillStreak) .SoulsValueContainer", "background-color: {c};"), (".team1 .ScoreBG", "wash-color: {c};")]),
+    ("HudppT2", "colT2", "Right team plates", "#4D75C3", "citadel_hud_top_bar", &[(".team2 CitadelHudTopBarPlayer:not(.KillStreak) .SoulsValueContainer", "background-color: {c};"), (".team2 .ScoreBG", "wash-color: {c};")]),
+    ("HudppSO", "colSo", "Souls counter", "#99FFD6", "hud_gold_and_ap_container", &[("#hudGoldContainer .CurrencyLabel", "color: {c};"), ("#hudCurGoldIcon", "wash-color: {c};")]),
+    ("HudppLV", "colLv", "Level jar", "#99FFD6", "citadel_hud_player_level", &[("#SoulsFrame", "wash-color: {c};"), ("#SoulsFill", "wash-color: {c}; opacity: 0.8;")]),
+    ("HudppB1", "colB1", "Left team portraits", "#D4860B", "citadel_hud_top_bar", &[(".team1 CitadelHudTopBarPlayer:not(.Dead) .HeroContentsCoinBackground", "wash-color: {c}; brightness: 1.2;"), (".team1 .HeroContentsCoinInnerBorder", "wash-color: {c};"), (".team1 CitadelHudTopBarPlayer:not(.healthLow) CitadelHeroBadge.TopBar .HeroImageBackground", "background-color: {c};")]),
+    ("HudppB2", "colB2", "Right team portraits", "#4D75C3", "citadel_hud_top_bar", &[(".team2 CitadelHudTopBarPlayer:not(.Dead) .HeroContentsCoinBackground", "wash-color: {c}; brightness: 1.2;"), (".team2 .HeroContentsCoinInnerBorder", "wash-color: {c};"), (".team2 CitadelHudTopBarPlayer:not(.healthLow) CitadelHeroBadge.TopBar .HeroImageBackground", "background-color: {c};")]),
+];
+
+/// Номера цветов, для которых нужны стили.
+fn levels() -> impl Iterator<Item = u32> {
+    (0..=50).chain(SWATCHES.iter().filter_map(|&n| u32::try_from(n).ok().filter(|n| *n > 50)))
+}
+
+/// app: цвета из VASU+ по порядку STAT_COLORS. Они без класса (перебивают игру), выбор в меню игры с классом перебивает их.
+fn stat_css(style: &str, app: &[Option<[u8; 3]>; 6]) -> String {
+    let mut css = String::new();
+    let mut rule = |prefix: String, c: [u8; 3], rules: &[(&str, &str)]| {
+        for (sel, body) in rules {
+            css += &format!("\n{prefix}{sel} {{ {} }}", body.replace("{c}", &format!("#{:02x}{:02x}{:02x}", c[0], c[1], c[2])));
+        }
+    };
+    for (s, c) in STAT_COLORS.iter().zip(app).filter(|(s, _)| s.4 == style) {
+        if let Some(c) = c {
+            rule(String::new(), *c, s.5);
+        }
+    }
+    for n in levels() {
+        for s in STAT_COLORS.iter().filter(|s| s.4 == style) {
+            rule(format!(".{}{n} ", s.0), color_of(n), s.5);
+        }
+    }
+    css
+}
+
 /// Килстрик, значки парирования/прыжка/рывка и кольцо перезарядки. Огонь поворачивается по оттенку (у игры он зелёный: красный = 202°), серый и белый обесцвечиваются.
 fn extra_css() -> String {
     let hex = |c: [u8; 3]| format!("#{:02x}{:02x}{:02x}", c[0], c[1], c[2]);
-    (0..=50).map(|n| {
-        let c @ [r, g, b] = bar_color(n as f32 / 50.0);
+    levels().map(|n| {
+        let c @ [r, g, b] = color_of(n);
         let mix = |k: f32| hex(c.map(|v| (v as f32 + (255.0 - v as f32) * k).round() as u8));
         let (mx, mn) = (r.max(g).max(b) as f32, r.min(g).min(b) as f32);
         let [fr, fg, fb] = c.map(|v| v as f32);
@@ -2422,16 +2610,45 @@ fn extra_css() -> String {
 
 /// Рамка (с плашкой у числа) и заливка. Мало HP: рамка остаётся красной, как в игре.
 fn hp_css() -> String {
-    (0..=50).map(|n| {
-        let [r, g, b] = bar_color(n as f32 / 50.0);
+    levels().map(|n| {
+        let [r, g, b] = color_of(n);
         let (f, l) = (format!(".HudppHF{n}"), format!(".HudppHL{n}"));
         format!("\n{f} #health_bar_frame, {f} .healthBacker {{ wash-color: #{r:02x}{g:02x}{b:02x}; }}\n{f} .healthLow #health_bar_frame {{ wash-color: #cc340a; }}\n{l} #health_bar .ProgressBarLeft {{ background-image: none; background-color: #{r:02x}{g:02x}{b:02x}; }}")
     }).collect()
 }
 
+/// Окно HUD++ шире и крупнее: в оригинале 400px и подписи 11-16px, читать тяжело. Дописывается в конец, поэтому перебивает.
+const BIG_MENU: &str = "
+#HudppPanel { width: 540px; }
+.HudppTabLabel, .HudppRu .HudppTabLabel { font-size: 15px; }
+.HudppSectionTitle { font-size: 16px; }
+.HudppRow { height: 42px; }
+.HudppRowTitle { font-size: 20px; }
+.HudppSlideTitle { width: 140px; font-size: 19px; }
+.HudppRu .HudppSlideTitle { width: 170px; font-size: 18px; }
+.HudppSlideValue { max-width: 72px; font-size: 19px; }
+.HudppSlideReset { font-size: 14px; }
+.HudppChoiceLabel, .HudppRu .HudppChoiceLabel, .HudppSegLabel { font-size: 17px; }
+.HudppColorTitle { width: 180px; font-size: 18px; }
+.HudppChip { width: 30px; height: 30px; }
+.HudppStatus { font-size: 16px; }
+.HudppTextButton { width: 210px; height: 34px; }
+.HudppTextButtonLabel { font-size: 17px; }
+.HudppDrawer.HudppDrawerOpen { height: 46px; }
+.VasuSwatches { width: 100%; flow-children: right; padding: 4px 8px 4px 12px; }
+.VasuSwatchTitle { width: fill-parent-flow( 1.0 ); vertical-align: center; }
+.VasuGrid { flow-children: down; }
+.VasuLine { flow-children: right; }
+.VasuChip { width: 20px; height: 20px; padding: 1px; border-radius: 5px; border: 2px solid #00000000; }
+.VasuChip:hover { brightness: 1.25; }
+.VasuChip.VasuSel { border: 2px solid #ffffff; }
+.VasuChipColor { width: 100%; height: 100%; border-radius: 3px; }
+.VasuGhost { border: 2px solid #5FE69E; border-radius: 8px; background-color: #0B0B0966; }
+";
+
 /// Вкладка «Цвета» в меню игры. -1 (по умолчанию) = цвет, выбранный в VASU+, у здоровья цвет игры.
 /// cols = None: тема выключена, на вкладке только здоровье. Стилей здоровья в HUD++ нет, они берутся из игры.
-fn colors_tab(files: &mut vpk::Files, cols: Option<&[[u8; 3]; 4]>, game_pak: &str) -> R<()> {
+fn colors_tab(files: &mut vpk::Files, cols: Option<&[[u8; 3]; 4]>, stat: &[Option<[u8; 3]>; 6], game_pak: &str) -> R<()> {
     let names = ["panorama/styles/hud_health.vcss_c", "panorama/styles/hud_health_container.vcss_c", "panorama/styles/hud.vcss_c"];
     let game = vpk::read_game(game_pak, &names).unwrap_or_default();
     let (hp, extra) = (hp_css(), extra_css());
@@ -2441,8 +2658,16 @@ fn colors_tab(files: &mut vpk::Files, cols: Option<&[[u8; 3]; 4]>, game_pak: &st
             files.insert(k.into(), d);
         }
     }
+    let styles = ["citadel_hud_top_bar", "hud_gold_and_ap_container", "citadel_hud_player_level"];
+    let names = styles.map(|n| format!("panorama/styles/{n}.vcss_c"));
+    let game = vpk::read_game(game_pak, &names.each_ref().map(String::as_str)).unwrap_or_default();
+    for (k, style) in names.iter().zip(styles) {
+        if let Some(d) = files.get(k).or_else(|| game.get(k)).and_then(|d| no_images(d).and_then(|d| style_patch(&d, &stat_css(style, stat)).ok())) {
+            files.insert(k.clone(), d);
+        }
+    }
     let theme: &[_] = if cols.is_some() { &THEME_COLORS } else { &[] };
-    let keys = || theme.iter().map(|c| (c.2, c.1, c.3)).chain(HP_COLORS.iter().map(|c| (c.1, c.0, c.2)));
+    let keys = || theme.iter().map(|c| (c.2, c.1, c.3)).chain(HP_COLORS.iter().map(|c| (c.1, c.0, c.2))).chain(STAT_COLORS.iter().map(|c| (c.1, c.0, c.2)));
     let mut script = |name: &str, f: &dyn Fn(String) -> R<String>| -> R<()> {
         let k = format!("panorama/scripts/{name}.vjs_c");
         let d = vres::edit_data(files.get(&k).ok_or_else(|| format!("в HUD++ нет {name}"))?, f)?;
@@ -2451,13 +2676,17 @@ fn colors_tab(files: &mut vpk::Files, cols: Option<&[[u8; 3]; 4]>, game_pak: &st
     };
     script("hudpp_settings", &|s| {
         let defs: String = keys().map(|c| format!(" {}: -1,", c.0)).collect();
-        let steps: String = keys().map(|c| format!("\n    {}: {{ min: -1, max: 50, step: 1, cls: \"{}\" }},", c.0, c.1)).collect();
+        let steps: String = keys().map(|c| format!("\n    {}: {{ min: -1, max: {COLOR_MAX}, step: 1, cls: \"{}\" }},", c.0, c.1)).collect();
         let s = swap(s, "var DEFAULTS = {", &format!("var DEFAULTS = {{\n   {defs}"))?;
         swap(s, "var STEPS = {", &format!("var STEPS = {{{steps}"))
     })?;
     script("hudpp_menu", &|s| {
         let mut app: Vec<String> = theme.iter().zip(cols.into_iter().flatten()).map(|(t, [r, g, b])| format!("{}: \"#{r:02X}{g:02X}{b:02X}\"", t.2)).collect();
         app.extend(HP_COLORS.iter().map(|c| format!("{}: \"{}\"", c.1, c.3)));
+        app.extend(STAT_COLORS.iter().zip(stat).map(|(s, c)| match c {
+            Some([r, g, b]) => format!("{}: \"#{r:02X}{g:02X}{b:02X}\"", s.1),
+            None => format!("{}: \"{}\"", s.1, s.3),
+        }));
         let rows: String = keys().map(|c| format!("\n    colorRow(sec, \"{}\", \"{}\");", c.0, c.2)).collect();
         let s = swap(s, "[\"dmg\", \"Damage\"]]", "[\"dmg\", \"Damage\"], [\"col\", \"Colors\"]]")?;
         let s = swap(s, "t[0] === \"dmg\" || ", "t[0] === \"dmg\" || t[0] === \"col\" || ")?;
@@ -2468,11 +2697,14 @@ fn colors_tab(files: &mut vpk::Files, cols: Option<&[[u8; 3]; 4]>, game_pak: &st
         let s = swap(s, "PRESETS.forEach(function (p) {", "(/^col[A-Z]/.test(key) ? COLPRE : PRESETS).forEach(function (p) {")?;
         let s = swap(s, "style.backgroundColor = barColor(p[0] / 50);", "style.backgroundColor = p[0] < 0 ? APPCOL[key] : barColor(p[0] / 50);")?;
         // последняя плитка всегда градиент: белый, выбранный цвет, чёрный; щелчок открывает полосу тона и яркости
-        let s = swap(s, "if (!preset && seen !== v) { seen = v; swatch.style.backgroundColor = barColor(v / 50); }", "if (seen !== v) { seen = v; var cc = v < 0 ? APPCOL[key] : barColor(v / 50); try { swatch.style.backgroundColor = \"gradient( linear, 0% 0%, 100% 0%, from( #FFFFFF ), color-stop( 0.5, \" + cc + \" ), to( #000000 ) )\"; } catch (x) {} }")?;
-        let s = swap(s, "var RU = {", "var RU = { \"Default (VASU+)\": \"Своё из VASU+\",")?;
-        swap(s, "function hudTab(parent) {", &format!("var COLPRE = [[50, \"White\"], [-1, \"Default (VASU+)\"], [4, \"Red\"], [7, \"Orange\"], [11, \"Yellow\"], [18, \"Green\"], [25, \"Cyan\"], [39, \"Magenta\"]];\n  var APPCOL = {{ {} }};\n  function colorsTab(parent) {{\n    var sec = section(parent, \"Colors\");{rows}\n  }}\n\n  function hudTab(parent) {{", app.join(", ")))
+        let s = swap(s, "if (!preset && seen !== v) { seen = v; swatch.style.backgroundColor = barColor(v / 50); }", "if (seen !== v) { seen = v; var cc = v < 0 ? APPCOL[key] : colOf(v); try { swatch.style.backgroundColor = \"gradient( linear, 0% 0%, 100% 0%, from( #FFFFFF ), color-stop( 0.5, \" + cc + \" ), to( #000000 ) )\"; } catch (x) {} }")?;
+        let s = swap(s, "function colorRow(parent, key, title) {", "function colorRow(parent, key, title) {\n    if (/^col[A-Z]/.test(key)) return vasuSwatches(parent, key, title, SWATCHES);\n    if (/^x[A-Z]/.test(key)) return vasuSwatches(parent, key, title, XSWATCHES);")?;
+        let s = swap(s, "var head = make(\"Panel\", panel, \"\", \"HudppHead\");", "var head = make(\"Panel\", panel, \"\", \"HudppHead\"); vasuDrag(head);")?;
+        let s = swap(s, "var titles = make(\"Panel\", head, \"\", \"HudppTitles\");", "var titles = make(\"Panel\", head, \"\", \"HudppTitles\"); titles.hittest = false;")?;
+        let s = swap(s, "var RU = {", "var RU = { \"Default (VASU+)\": \"Своё из VASU+\", \"Left team plates\": \"Плашки левой команды\", \"Right team plates\": \"Плашки правой команды\", \"Souls counter\": \"Счётчик душ\", \"Level jar\": \"Колба уровня\", \"Left team portraits\": \"Портреты левой команды\", \"Right team portraits\": \"Портреты правой команды\",")?;
+        swap(s, "function hudTab(parent) {", &format!("  var SWATCHES = {:?};\n  var XSWATCHES = [50, 0, 4, 7, 11, 14, 18, 22, 25, 29, 32, 36, 39, 42, 46];\n{}var COLPRE = [[50, \"White\"], [-1, \"Default (VASU+)\"], [4, \"Red\"], [7, \"Orange\"], [11, \"Yellow\"], [18, \"Green\"], [25, \"Cyan\"], [39, \"Magenta\"]];\n  var APPCOL = {{ {} }};\n  function colorsTab(parent) {{\n    var sec = section(parent, \"Colors\");{rows}\n  }}\n\n  function hudTab(parent) {{", SWATCHES, include_str!("menu_colors.js"), app.join(", ")))
     })?;
-    let all: Vec<String> = (0..theme.len()).map(|g| (0..=50).map(|n| live_css(g, n)).collect()).collect();
+    let all: Vec<String> = (0..theme.len()).map(|g| levels().map(|n| live_css(g, n)).collect()).collect();
     for (g, (.., styles)) in theme.iter().enumerate() {
         for name in *styles {
             let k = format!("panorama/styles/{name}.vcss_c");
@@ -2483,7 +2715,7 @@ fn colors_tab(files: &mut vpk::Files, cols: Option<&[[u8; 3]; 4]>, game_pak: &st
         }
     }
     let k = "panorama/styles/hudpp_menu.vcss_c";
-    let d = style_patch(files.get(k).ok_or("в HUD++ нет стиля hudpp_menu")?, "\n.HudppTab_col .HudppBodyCol { visibility: visible; }\n.HudppChipCustom.HudppIsPreset .HudppChipHue { visibility: collapse; }\n.HudppChipCustom.HudppIsPreset .HudppChipColor { visibility: visible; opacity: 1.0; }\n.HudppRu .HudppTab { padding: 9px 6px 7px 6px; }\n.HudppRu .HudppTabLabel { font-size: 13px; }\n")?;
+    let d = style_patch(files.get(k).ok_or("в HUD++ нет стиля hudpp_menu")?, &format!("{}{BIG_MENU}", "\n.HudppTab_col .HudppBodyCol { visibility: visible; }\n.HudppChipCustom.HudppIsPreset .HudppChipHue { visibility: collapse; }\n.HudppChipCustom.HudppIsPreset .HudppChipColor { visibility: visible; opacity: 1.0; }\n.HudppRu .HudppTab { padding: 9px 6px 7px 6px; }\n.HudppRu .HudppTabLabel { font-size: 13px; }\n"))?;
     files.insert(k.into(), d);
     Ok(())
 }
@@ -2598,8 +2830,7 @@ fn voice_menu(files: &mut vpk::Files, trig: &[(i64, bool)]) -> R<()> {
 .HudppTabs { padding: 0px 4px; overflow: scroll squish; }
 .HudppTab { padding: 9px 4px 7px 4px; }
 .HudppRu .HudppTab { padding: 9px 4px 7px 4px; }
-.HudppTabLabel { font-size: 12px; letter-spacing: 0px; }
-.HudppRu .HudppTabLabel { font-size: 12px; }
+.HudppTabLabel { letter-spacing: 0px; }
 ")?;
     files.insert(k.into(), d);
     Ok(())
@@ -2622,6 +2853,17 @@ mod t {
         assert!(css.contains(".HudppKS50 #KillStreakParticlePanel { saturation: 0; brightness: 1.50; }"));
         assert!(css.contains(".HudppRL4 #attackDelayedReloading { wash-color: #ff0000; }"));
     }
+    #[test]
+    fn color_grid() {
+        assert_eq!(color_of(0), bar_color(0.0));
+        assert_eq!(color_of(51 + 5), [255, 0, 0]);
+        assert_eq!(color_of(51), [255, 255, 255]);
+        assert_eq!(color_of(COLOR_MAX), [89, 0, 45]);
+        // такие конструкции в дописанном стиле роняли игру при загрузке верхней панели
+        let css = stat_css("citadel_hud_top_bar", &[Some([1, 2, 3]); 6]);
+        assert!(!css.contains("url(") && !css.lines().any(|l| l.matches(":not(").count() > 1));
+        assert!(stat_css("citadel_hud_top_bar", &[Some([1, 2, 3]), None, None, None, None, None]).contains("\n.team1 .ScoreBG { wash-color: #010203; }"));
+    }
     /// на настоящем HUD++: VASU_TEST_MOD=hud.vpk VASU_TEST_OUT=папка cargo test -- --ignored voice_in_game
     #[test]
     #[ignore]
@@ -2631,8 +2873,12 @@ mod t {
         menu_ru(&mut files, true).unwrap();
         damage_tab(&mut files, 0, 100, false).unwrap();
         ammo_size(&mut files, false).unwrap();
-        colors_tab(&mut files, None, &std::env::var("VASU_TEST_GAME").unwrap()).unwrap();
+        colors_tab(&mut files, None, &[None; 6], &std::env::var("VASU_TEST_GAME").unwrap()).unwrap();
         assert!(files.contains_key("panorama/styles/hud_health.vcss_c") && files.contains_key("panorama/styles/hud_health_container.vcss_c"));
+        for (style, cls) in [("citadel_hud_top_bar", ".HudppT150"), ("hud_gold_and_ap_container", ".HudppSO0"), ("citadel_hud_player_level", ".HudppLV7")] {
+            let d = &files[&format!("panorama/styles/{style}.vcss_c")];
+            assert!(String::from_utf8_lossy(d).contains(cls), "{style}");
+        }
         let hud = vres::blocks(&files["panorama/styles/hud.vcss_c"]).into_iter().find(|(k, _)| k == "DATA").unwrap().1;
         assert!(String::from_utf8_lossy(&hud).contains(".HudppKS50 #KillStreakText"), "в hud.vcss_c нет стилей килстрика");
         camera_tab(&mut files, 1.75, 1.35, true).unwrap();
@@ -2700,7 +2946,7 @@ mod t {
         pink_points(&mut files, &std::env::var("VASU_TEST_GAME").unwrap());
         let cols = [[0, 128, 255], rgb(PINK_HEX), rgb("#00ff00"), rgb("bad")];
         paint(&mut files, &cols).unwrap();
-        colors_tab(&mut files, Some(&cols), &std::env::var("VASU_TEST_GAME").unwrap()).unwrap();
+        colors_tab(&mut files, Some(&cols), &[Some([1, 2, 3]), None, None, None, None, None], &std::env::var("VASU_TEST_GAME").unwrap()).unwrap();
         camera_tab(&mut files, 2.35, 1.35, true).unwrap();
         vpk::write(&std::env::var("VASU_TEST_OUT").unwrap(), &files).unwrap();
     }
@@ -2727,6 +2973,25 @@ mod t {
         assert!(rebase_gameinfo("nothing", template).is_err());
     }
     #[test]
+    fn archive() {
+        let d = std::env::temp_dir().join(format!("vasu-arc-{}", std::process::id()));
+        fs::create_dir_all(d.join("addons")).unwrap();
+        fs::create_dir_all(d.join("cfg")).unwrap();
+        let d = slash(&d);
+        fs::write(format!("{d}/gameinfo.gi"), "gi").unwrap();
+        fs::write(format!("{d}/cfg/video.txt"), "video").unwrap();
+        fs::write(format!("{d}/addons/pak01_dir.vpk"), "vpk").unwrap();
+        fs::write(format!("{d}/addons/.dmm.json"), "{}").unwrap();
+        let e = Engine { state: json!({}), pack: json!({}), game: None, steam: None, citadel: d.clone(), addons: format!("{d}/addons"), gi: format!("{d}/gameinfo.gi"), store_dir: d.clone() };
+        let out = format!("{d}/out.zip");
+        assert_eq!(e.export_archive(Path::new(&out)).unwrap(), 1);
+        let z = zip::ZipArchive::new(fs::File::open(&out).unwrap()).unwrap();
+        let mut names: Vec<String> = z.file_names().filter_map(|n| n.ok().map(|n| n.to_string())).collect();
+        names.sort();
+        assert_eq!(names, ["README.txt", "citadel/addons/pak01_dir.vpk", "citadel/cfg/video.txt", "citadel/gameinfo.gi"]);
+        fs::remove_dir_all(&d).unwrap();
+    }
+    #[test]
     fn config_swap() {
         let d = std::env::temp_dir().join(format!("vasu-cfg-{}", std::process::id()));
         fs::create_dir_all(&d).unwrap();
@@ -2736,7 +3001,8 @@ mod t {
             *P.write().unwrap() = Some(Paths { app: d.clone(), embedded: false, home: d.clone(), lib, data: d.clone(), pointer: String::new() });
         }
         let gi = format!("{d}/gameinfo.gi");
-        let pack = json!({"option": [{"id": "x", "title": "X", "gameinfo": {"r_test": "1"}}]});
+        let pack = json!({"option": [{"id": "x", "title": "X", "gameinfo": {"r_test": "1"}},
+            {"id": "gone", "gameinfo": {"r_gone": "1"}}, {"id": "packed", "pak": "p", "gameinfo": {"r_gone2": "1"}}]});
         let mut e = Engine { state: json!({}), pack, game: None, steam: None, citadel: d.clone(), addons: d.clone(), gi: gi.clone(), store_dir: d.clone() };
         let mine = "mine\n\tConVars\n\t{\n\t\t// CompLock Pack Builder\n\t\t\"r_test\" \"1\"\n\t}\n";
         fs::write(&gi, mine).unwrap();
@@ -2746,13 +3012,19 @@ mod t {
         assert!(e.cfg_put("не конфиг", "bad", &sel, json!([])).is_err() && fs::read_to_string(&gi).unwrap() == mine, "мусор не ставится");
         let cheat = theirs.replace("\"r_test\" \"2\"", "\"sv_cheats\" \"1\"");
         assert!(e.cfg_put(&cheat, "cheat", &sel, json!([])).is_err() && fs::read_to_string(&gi).unwrap() == mine, "читы не ставятся");
+        sel.insert("opt.gone".into(), true.into());
+        sel.insert("opt.packed".into(), true.into());
         let off = e.cfg_put(theirs, "pro", &sel, json!([{"gb": "Mod/1", "name": "A"}])).unwrap();
         assert_eq!(e.cfg_mods().len(), 1);
         let df = e.cfg_diff();
         assert_eq!((df["changed_n"].as_i64(), df["changed"][0][1].as_str(), df["changed"][0][2].as_str()), (Some(1), Some("1"), Some("2")), "{df}");
         assert_eq!(e.cfg_match("\"r_test\" \"1\"\n"), vec!["opt.x".to_string()], "файл уже содержит пункт целиком");
         assert!(e.cfg_match("\"r_test\" \"5\"\n").is_empty());
-        assert_eq!(off, vec![("opt.x".to_string(), Value::Bool(true))], "параметр, который конфиг задаёт сам, выключается");
+        assert_eq!(e.cfg_values("\"r_farz\" \"7000\"\n"), vec![("view.dist".to_string(), Value::from(7000))]);
+        let gone = ("opt.gone".to_string(), Value::Bool(true));
+        assert_eq!((e.cfg_says("opt.x"), e.cfg_says("opt.gone"), e.cfg_says("opt.packed")), (Some(false.into()), Some(false.into()), None));
+        assert!(off.contains(&("opt.x".to_string(), Value::Bool(true))) && off.contains(&gone), "спорный и отсутствующий в файле пункты выключаются: {off:?}");
+        assert!(!off.iter().any(|o| o.0 == "opt.packed"), "пункт с паком остаётся");
         let t = fs::read_to_string(&gi).unwrap();
         assert!(t.contains("\"r_test\" \"2\"") && t.contains(MARK) && t.contains("citadel/addons"));
         assert_eq!(e.cfg_name().as_deref(), Some("pro"));
@@ -2760,7 +3032,15 @@ mod t {
         sel.insert("opt.x".into(), false.into());
         let (_, text, fresh) = e.next_gameinfo(&sel).unwrap();
         assert!(!fresh && text.contains("\"r_test\" \"2\""), "{text}");
-        assert_eq!(e.cfg_back().unwrap(), vec![("opt.x".to_string(), Value::Bool(true))]);
+        e.state["applied"] = json!({"opt.x": true});
+        e.cfg_synced(&["opt.new".to_string()], &Sel::from_iter([("opt.x".to_string(), Value::Bool(false))]));
+        assert_eq!(e.state["applied"]["opt.x"], Value::Bool(false));
+        let mut back = e.cfg_back().unwrap();
+        back.sort_by(|a, b| a.0.cmp(&b.0));
+        let mut want = off.clone();
+        want.push(("opt.new".to_string(), false.into()));
+        want.sort_by(|a, b| a.0.cmp(&b.0));
+        assert_eq!(back, want, "возврат включает всё, что выключали");
         assert_eq!(fs::read_to_string(&gi).unwrap(), mine, "свой файл вернулся байт в байт");
         assert!(e.cfg_name().is_none());
         // набор параметров без блока ConVars вносится в текущий файл

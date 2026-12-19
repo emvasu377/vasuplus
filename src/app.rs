@@ -11,6 +11,7 @@ use std::sync::Arc;
 
 const RESET_HINT: &str = "Всё, что поставило приложение, уберётся из игры, gameinfo.gi вернётся к состоянию до приложения.\nВсе пункты и все моды выключатся. Чужие файлы в addons не трогаются.\nИгра должна быть закрыта.";
 const SW_HINT:&str = "Включено: после «Применить» этот пункт запишется в игру.\nВыключено: пункт не ставится, в игре остаётся как без VASU+.";
+const EMVASU_ASK: &str = "Поставить конфиг EMVASU? Все ваши пункты, моды и настройки графики заменятся на настройки автора. Прежний gameinfo.gi сохранится рядом.";
 pub const TABS:&[(&str, &str)] = &[("Оптимизация", "▦"), ("EMVASU mods", "♥"), ("Мои моды", "★"), ("Моды", "⌕"), ("Графика", "◐"), ("Урон", "✦"), ("Конфиги", "⚙")];
 
 pub enum Msg {
@@ -133,7 +134,7 @@ impl Main {
             _ => false,
         };
         for (k, v) in saved {
-            if sel.get(&k).is_some_and(|d| same(d, &v)) {
+            if sel.get(&k).is_some_and(|d| same(d, &v)) || (k.starts_with("col.") && v.is_string()) {
                 sel.insert(k, v);
             }
         }
@@ -399,6 +400,34 @@ impl Main {
         self.cfg_from_text(&text, &name);
     }
 
+    pub fn emvasu_cfg(&mut self) {
+        if self.busy || self.game_on() {
+            return msg_err("Deadlock запущен. Закройте игру и повторите.");
+        }
+        if self.eng.game.is_none() {
+            return msg_err("Папка Deadlock не найдена. Нажмите на надпись под логотипом, чтобы указать её.");
+        }
+        let read = |f: &str| std::fs::read_to_string(format!("{}/{f}", engine::lib())).map_err(|e| e.to_string());
+        let (text, sel) = match (read("emvasu_cfg.gi"), read("emvasu_sel.json").and_then(|s| serde_json::from_str::<engine::Sel>(&s).map_err(|e| e.to_string()))) {
+            (Ok(text), Ok(sel)) => (text, sel),
+            (Err(e), _) | (_, Err(e)) => return msg_err(&e),
+        };
+        let yes = rfd::MessageDialog::new().set_title("VASU+").set_description(tr(EMVASU_ASK)).set_buttons(rfd::MessageButtons::YesNo).show() == rfd::MessageDialogResult::Yes;
+        if !yes {
+            return;
+        }
+        self.cfg_from_text(&text, "EMVASU cfg");
+        // gameinfo.gi не встал (причину уже показали): пункты не трогаем
+        if self.eng.cfg_name().as_deref() != Some("EMVASU cfg") {
+            return;
+        }
+        // все пункты, моды и настройки графики как у автора, и сразу в игру
+        self.sel.extend(sel);
+        self.bufs.clear();
+        self.save_sel();
+        self.apply();
+    }
+
     /// Файл VASU+ несёт и gameinfo.gi, и список модов автора; обычный gameinfo.gi идёт как есть.
     fn cfg_from_text(&mut self, text: &str, name: &str) {
         match serde_json::from_str::<Value>(text).ok().filter(|v| v.get("vasu_cfg").is_some()) {
@@ -409,8 +438,20 @@ impl Main {
 
     /// «Сохранить мой конфиг»: gameinfo.gi, который сейчас в игре, и список скачанных модов с GameBanana.
     pub fn cfg_export(&mut self) {
+        if self.nick().is_empty() {
+            return msg_info("Сначала впишите свой ник в поле «Ваш профиль» вверху вкладки «Конфиги»: он подпишет конфиг, когда его будут ставить другие.");
+        }
         let Some(p) = rfd::FileDialog::new().set_title(tr("Сохранить мой конфиг")).set_file_name("moy-konfig.vasucfg").add_filter(tr("Конфиг"), &["vasucfg"]).save_file() else { return };
         self.cfg_write(&p);
+    }
+
+    /// «Архив для ручной установки»: то, что стоит в игре сейчас, одним zip.
+    pub fn cfg_export_archive(&mut self) {
+        let Some(p) = rfd::FileDialog::new().set_title(tr("Сохранить архив для ручной установки")).set_file_name("moy-konfig.zip").add_filter(tr("Архив"), &["zip"]).save_file() else { return };
+        match self.eng.export_archive(&p) {
+            Ok(n) => msg_info(&format!("Архив сохранён, файлов модов в нём: {n}. Как поставить вручную, написано внутри, в файле README.txt.")),
+            Err(e) => msg_err(&format!("Не удалось собрать архив: {e}")),
+        }
     }
 
     /// Описание конфига для страницы GameBanana: что изменено в gameinfo.gi и какие файлы затронуты. ru: язык; max: сколько параметров перечислить.
@@ -596,22 +637,33 @@ impl Main {
             self.changed(k);
         }
         // пункты, которые файл уже содержит целиком, заново включать не нужно
-        let on: Vec<String> = self.eng.cfg_match(text).into_iter().filter(|k| !off.iter().any(|o| &o.0 == k) && !self.b(k)).collect();
+        let have: Vec<String> = self.eng.cfg_match(text).into_iter().filter(|k| !off.iter().any(|o| &o.0 == k)).collect();
+        let on: Vec<String> = have.iter().filter(|k| !self.b(k)).cloned().collect();
         for k in &on {
             self.sel.insert(k.clone(), true.into());
             self.changed(k);
         }
+        // FOV и дальность берём из файла, чтобы ползунки показывали то, что стоит в игре
+        let values = self.eng.cfg_values(text);
+        for (k, v) in &values {
+            self.sel.insert(k.clone(), v.clone());
+            self.changed(k);
+        }
         self.save_sel();
+        let set: Vec<String> = on.iter().cloned().chain(values.iter().map(|v| v.0.clone())).collect();
+        let synced = off.iter().map(|o| &o.0).chain(&have).chain(values.iter().map(|v| &v.0)).filter_map(|k| self.sel.get(k).map(|v| (k.clone(), v.clone()))).collect();
+        self.eng.cfg_synced(&set, &synced);
         let mut msg = if found {
             format!("В вашем gameinfo.gi уже стоят параметры не от VASU+ ({} шт.). Приложение их учло: пункты «Оптимизации» подстроены под файл, переключать заново не нужно (включено по файлу: {}). Сам файл сохранён и не будет перезаписан. Вернуть прежний вид можно во вкладке «Конфиги».", crate::engine::cvar_count(text), on.len())
         } else {
             format!("Конфиг «{name}»{} установлен. Ваш прежний gameinfo.gi сохранён: вернуть его можно кнопкой «Вернуть мой gameinfo» во вкладке «Конфиги».", if author.trim().is_empty() { String::new() } else { format!(" {} {}", tr("от"), author.trim()) })
         };
-        if off.is_empty() {
+        let shown: Vec<_> = off.iter().filter(|o| !values.iter().any(|v| v.0 == o.0)).collect();
+        if shown.is_empty() {
             msg += "\n\nПараметры из «Оптимизации» с ним не спорят, всё осталось включённым.";
         } else {
-            msg += "\n\nНекоторые параметры из «Оптимизации» выключены, потому что конфиг задаёт их сам:";
-            for (k, _) in &off {
+            msg += "\n\nВыключены пункты «Оптимизации», которых в конфиге нет или которые он задаёт по-своему:";
+            for (k, _) in shown {
                 msg += &format!("\n• {} (вкладка «{}»)", crate::tabs::cfg_item(self, k).0, crate::tabs::cfg_item(self, k).1);
             }
             msg += "\n\nСейчас откроется первая из них.";
@@ -645,11 +697,12 @@ impl Main {
         match self.eng.cfg_restore() {
             Err(e) => msg_err(&e),
             Ok(prior) => {
-                for (k, v) in prior {
-                    self.sel.insert(k.clone(), v);
-                    self.changed(&k);
+                for (k, v) in &prior {
+                    self.sel.insert(k.clone(), v.clone());
+                    self.changed(k);
                 }
                 self.save_sel();
+                self.eng.cfg_synced(&[], &Sel::from_iter(prior));
                 msg_info("Ваш прежний gameinfo.gi возвращён. Выключенные конфигом пункты включены, как были.");
             }
         }
@@ -806,7 +859,7 @@ impl Main {
             _ => engine::off_sel(),
         };
         for (k, v) in cur {
-            if k.starts_with("vin") || k.starts_with("theme") || k.starts_with("voice") || k.starts_with("mod.") || k.starts_with("snow.") {
+            if k.starts_with("vin") || k.starts_with("theme") || k.starts_with("voice") || k.starts_with("mod.") || k.starts_with("snow.") || k.starts_with("col.") {
                 sel.insert(k, v);
             }
         }
@@ -1140,7 +1193,7 @@ impl Main {
         ui.add_space(4.0);
         for (i, (name, ic)) in TABS.iter().enumerate() {
             let on = self.tab == i;
-            let (r, resp) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 42.0), Sense::click());
+            let (r, resp) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 36.0), Sense::click());
             let hot = resp.hovered();
             if on || hot {
                 ui.painter().rect_filled(r, CornerRadius::same(4), if hot { GLOW } else { CARD });
@@ -1153,10 +1206,10 @@ impl Main {
                     db::sync_addons(self, false, false);
                 }
             }
-            ui.add_space(2.0);
+            ui.add_space(1.0);
         }
         // «Проверить»: слетело ли поставленное после обновления игры
-        let (r, resp) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 42.0), Sense::click());
+        let (r, resp) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 36.0), Sense::click());
         if resp.hovered() {
             ui.painter().rect_filled(r, CornerRadius::same(4), GLOW);
         }
@@ -1165,7 +1218,7 @@ impl Main {
             self.check();
         }
         // «Сбросить» под вкладками: при наведении предупреждение, при нажатии подтверждение
-        let (r, resp) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 42.0), Sense::click());
+        let (r, resp) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 36.0), Sense::click());
         if resp.hovered() {
             ui.painter().rect_filled(r, CornerRadius::same(4), BAD);
         }
@@ -1180,6 +1233,15 @@ impl Main {
             } else {
                 ask("Сбросить всё?", RESET_HINT, Act::Reset);
             }
+        }
+        // конфиг автора приложения, лежит в lib
+        let (r, resp) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 36.0), Sense::click());
+        if resp.hovered() {
+            ui.painter().rect_filled(r, CornerRadius::same(4), GLOW);
+        }
+        nav_text(ui, r, "⇩", "EMVASU cfg", if resp.hovered() { BG } else { ACCT });
+        if resp.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text(tr("Ставит конфиг EMVASU. Ваш прежний gameinfo.gi сохраняется рядом.")).clicked() {
+            self.emvasu_cfg();
         }
         // перенос из Mod Manager виден с любой вкладки и пропадает, когда переносить нечего
         if db::can_import(self) {
@@ -1261,8 +1323,8 @@ fn voice_all_on(sel: &mut engine::Sel) {
 
 /// Коротко о версии для окна после обновления (русский, английский). При выходе новой версии заменить.
 const NEWS: (&str, &str) = (
-    "• Паки CompLock скачиваются и без VPN: приложение берёт их из копии на GitHub, а сайт остался запасным.",
-    "• CompLock packs now download without a VPN: the app takes them from a copy on GitHub, with the site as a fallback.",
+    "• Паки CompLock скачиваются и без VPN: приложение берёт их из копии на GitHub, а сайт остался запасным.\n• Ошибка: чужой конфиг не выключал пункты «Оптимизации», которых в нём нет.\n• У «Урезанных частиц» есть предупреждение: будет плохо видно 1-й спелл Paige и огненную дорожку Infernus.\n• Конфиги: новая плитка «Архив для ручной установки» (gameinfo.gi, video.txt и моды из addons).\n• Конфиги: FOV и дальность прорисовки из чужого конфига теперь видны в настройках.\n• Конфиги: на плитках видно, что задано в чужом конфиге и что было у вас.\n• Конфиги: в подписях и изменениях стоит ник автора конфига; для выгрузки нужен ваш ник.\n• HUD++: окно настроек в игре стало шире, а подписи крупнее.\n• HUD++: во вкладке Colors можно менять цвет плашек команд, душ (число и значок) и колбы уровня.\n• Цвета в игре и в VASU+ выбираются квадратиками: все сразу, без панели.\n• HUD++: окно настроек можно перетаскивать за шапку.\n• Новое: цвет летящих душ (VASU+ → Custom HUD colors).\n• Новое: цвет фона за портретами героев, отдельно для каждой команды.\n• Новое: кнопка «EMVASU cfg» в меню слева ставит все настройки автора одним нажатием.\n• Меню слева стало компактнее.",
+    "• CompLock packs now download without a VPN: the app takes them from a copy on GitHub, with the site as a fallback.\n• Fixed: a foreign config did not turn off the «Optimization» settings it doesn't contain.\n• Trimmed particles now warn that Paige's 1st spell and Infernus's fire trail get hard to see.\n• Configs: new «Archive for manual install» tile (gameinfo.gi, video.txt and the mods from addons).\n• Configs: FOV and view distance from a foreign config now show in the settings.\n• Configs: tiles show what the foreign config sets and what you had.\n• Configs: labels and changes carry the config author's nickname; saving yours needs a nickname.\n• HUD++: the in-game settings window is wider and its text bigger.\n• HUD++: the Colors tab now sets the team plates, the souls (number and icon) and the level jar.\n• Colors in the game and in VASU+ are picked from swatches: all visible, no panel.\n• HUD++: the settings window can be dragged by its header.\n• New: color of the flying souls (VASU+ → Custom HUD colors).\n• New: background color behind the hero portraits, per team.\n• New: the «EMVASU cfg» button in the left menu installs all of the author's settings in one click.\n• The left menu is more compact.",
 );
 
 pub fn dlg_open() -> bool {
@@ -1374,6 +1436,6 @@ pub fn grid(ui: &Ui, n: usize, max: f32) -> (usize, f32) {
 
 /// Пункт меню: значки разной ширины стоят по центру своей колонки, названия в одну линию.
 fn nav_text(ui: &Ui, r: egui::Rect, icon: &str, name: &str, c: Color32) {
-    ui.painter().text(r.left_center() + Vec2::new(24.0, 0.0), egui::Align2::CENTER_CENTER, icon, font(16.0), c);
-    ui.painter().text(r.left_center() + Vec2::new(44.0, 0.0), egui::Align2::LEFT_CENTER, tr(name), font(16.0), c);
+    ui.painter().text(r.left_center() + Vec2::new(24.0, 0.0), egui::Align2::CENTER_CENTER, icon, font(14.0), c);
+    ui.painter().text(r.left_center() + Vec2::new(44.0, 0.0), egui::Align2::LEFT_CENTER, tr(name), font(14.0), c);
 }

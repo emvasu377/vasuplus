@@ -10,6 +10,7 @@ mod i18n;
 mod layouts;
 mod mods;
 mod ru;
+mod souls;
 mod tabs;
 mod ui;
 mod view3d;

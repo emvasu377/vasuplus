@@ -307,7 +307,7 @@ impl<'a> Card<'a> {
                     }
                 }
                 if !self.warn.is_empty() {
-                    ui.add(egui::Label::new(t(self.warn, 13.0, WARN)).wrap());
+                    ui.add(egui::Label::new(tb(self.warn, 13.0, WARN)).wrap());
                 }
                 // под строкой с кнопками, на всю ширину: иначе картинки идут узким столбиком
                 f(ui, false);
