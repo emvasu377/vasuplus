@@ -26,7 +26,7 @@
 - **3D-просмотр.** Если мод меняет модель персонажа, кнопка «3D-модель» покажет её до установки. Перекраску программа отличает от новой модели.
 - **Меню прямо в игре (ESC).** Вкладки VASU+: HUD, миникарта (упрощённая или обычная), прицел, урон, угол обзора, цвета (в том числе своей полоски здоровья) и «Тайминги» с голосовыми напоминаниями на 2:00, 3:00, 5:00 и 8:00.
 - **Моды.** Каталог GameBanana: мод ставится в одно нажатие. Свои моды в формате `.vpk`, `.zip`, `.rar` или `.7z`: части мода включаются по отдельности, конфликты файлов программа разводит сама.
-- **Конфиги.** Чужой gameinfo.gi из файла или из каталога ставится одним нажатием, ваш сохраняется и возвращается кнопкой; свой конфиг можно сохранить или выложить на GameBanana.
+- **EMVASU cfg.** Все настройки автора одним нажатием; кнопка «Вернуть моё» возвращает ваши.
 - **Урон.** Вид и размер цифр урона, показ без анимации.
 - **Графика.** Правка `video.txt` и готовые наборы настроек.
 - Кнопка «Сбросить» возвращает все настройки к изначальным.
@@ -47,9 +47,17 @@
 
 ![Каталог модов](docs/screens/ru/3-mods.png)
 
-**Конфиги**
+**Мои моды**
 
-![Конфиги](docs/screens/ru/4-configs.png)
+![Мои моды](docs/screens/ru/4-my-mods.png)
+
+**Графика**
+
+![Графика](docs/screens/ru/5-graphics.png)
+
+**Урон**
+
+![Урон](docs/screens/ru/6-damage.png)
 
 ## English
 
@@ -75,7 +83,7 @@ If Windows shows "Windows protected your PC", click **More info → Run anyway**
 - **3D preview.** If a mod changes a hero model, the «3D model» button shows it before you install it. A recolor is told apart from a new model.
 - **In-game menu (ESC).** VASU+ tabs: HUD, minimap (simplified or original), crosshair, damage, field of view, colors (your health bar too) and Timings with voice reminders at 2:00, 3:00, 5:00 and 8:00.
 - **Mods.** GameBanana catalog with one-click install. You can also add your own `.vpk`, `.zip`, `.rar` or `.7z` mods: parts of a mod can be toggled separately and file conflicts are fixed automatically.
-- **Configs.** Another player's gameinfo.gi, from a file or the catalog, installs in one click; yours is kept and comes back with a button. You can save your own config or publish it on GameBanana.
+- **EMVASU cfg.** All of the author's settings in one click; «Restore mine» brings yours back.
 - **Damage.** Look and size of damage numbers, with or without animation.
 - **Graphics.** Edits `video.txt` and offers ready presets.
 - **Reset** restores all settings to the defaults.
@@ -96,9 +104,17 @@ The exe includes these mods by other authors, unchanged, under CC BY-NC-ND 4.0: 
 
 ![Mod catalog](docs/screens/en/3-mods.png)
 
-**Configs**
+**My mods**
 
-![Configs](docs/screens/en/4-configs.png)
+![My mods](docs/screens/en/4-my-mods.png)
+
+**Graphics**
+
+![Graphics](docs/screens/en/5-graphics.png)
+
+**Damage**
+
+![Damage](docs/screens/en/6-damage.png)
 
 ## Сборка из исходников
 
