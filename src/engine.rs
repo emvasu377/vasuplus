@@ -1622,43 +1622,6 @@ impl Engine {
         self.cfg_put(foreign, name, sel, mods)
     }
 
-    /// Чем чужой файл отличается от вашего прежнего: ({"changed": [[имя, было, стало]], "changed_n", "added", "removed"}).
-    pub fn cfg_diff(&self) -> Value {
-        self.state.get("cfg").and_then(|c| c.get("diff")).cloned().unwrap_or(Value::Null)
-    }
-
-    /// Чем ваш gameinfo.gi отличается от чистого файла игры (копия, снятая до приложения): изменённые (имя, было, стало) и добавленные (имя, значение).
-    pub fn cfg_changes(&self) -> Option<(Vec<(String, String, String)>, Vec<(String, String)>)> {
-        let base = cvar_map(&fs::read_to_string(format!("{}.mylock-bak", self.gi)).ok()?);
-        let cur = cvar_map(&fs::read_to_string(&self.gi).ok()?);
-        let (mut ch, mut add) = (Vec::new(), Vec::new());
-        for (k, v) in &cur {
-            match base.get(k) {
-                Some(o) if !same_val(o, v) => ch.push((k.clone(), o.clone(), v.clone())),
-                None => add.push((k.clone(), v.clone())),
-                _ => {}
-            }
-        }
-        ch.sort();
-        add.sort();
-        Some((ch, add))
-    }
-
-    /// Что изменит чужой файл по сравнению с тем, что стоит сейчас: изменённые (имя, сейчас, станет) и число новых параметров.
-    pub fn cfg_preview(&self, text: &str) -> (Vec<(String, String, String)>, usize) {
-        let now = cvar_map(&fs::read_to_string(&self.gi).unwrap_or_default());
-        let (mut ch, mut add) = (Vec::new(), 0);
-        for (k, v) in cvar_map(text) {
-            match now.get(&k) {
-                Some(o) if !same_val(o, &v) => ch.push((k, o.clone(), v)),
-                None => add += 1,
-                _ => {}
-            }
-        }
-        ch.sort();
-        (ch, add)
-    }
-
     /// Пункты, включённые по файлу конфига (чтобы «Вернуть» их выключило), и отметка «уже в игре» для всех переключённых.
     pub fn cfg_synced(&mut self, on: &[String], changed: &Sel) {
         if self.state["cfg"].is_object() {
@@ -1670,43 +1633,6 @@ impl Engine {
             a.extend(changed.clone());
         }
         self.save();
-    }
-
-    /// Архив для установки руками, без VASU+: gameinfo.gi, video.txt и все .vpk из addons по папкам игры. Выдаёт число .vpk.
-    pub fn export_archive(&self, to: &Path) -> R<usize> {
-        use std::io::Write;
-        const README: &str = "Как поставить без VASU+\r\n1. Закройте Deadlock.\r\n2. Сохраните свои gameinfo.gi, video.txt и папку addons.\r\n3. Скопируйте папку citadel в папку игры steamapps/common/Deadlock/game с заменой файлов.\r\nvideo.txt хранит чужое разрешение экрана и видеокарту: после запуска проверьте настройки графики.\r\n\r\nManual install\r\n1. Close Deadlock.\r\n2. Back up your gameinfo.gi, video.txt and the addons folder.\r\n3. Copy the citadel folder into steamapps/common/Deadlock/game, replacing files.\r\nvideo.txt carries the author's resolution and GPU: check the video settings after launch.\r\n";
-        let mut files = vec![("citadel/gameinfo.gi".to_string(), self.gi.clone())];
-        if let Some(v) = self.video_files().into_iter().next() {
-            files.push(("citadel/cfg/video.txt".into(), v));
-        }
-        let mut vpks: Vec<String> = fs::read_dir(&self.addons).map(|rd| rd.flatten().filter_map(|d| d.file_name().into_string().ok()).filter(|f| f.to_lowercase().ends_with(".vpk")).collect()).unwrap_or_default();
-        vpks.sort();
-        files.extend(vpks.iter().map(|f| (format!("citadel/addons/{f}"), format!("{}/{f}", self.addons))));
-        let r = (|| -> std::io::Result<()> {
-            let mut w = zip::ZipWriter::new(fs::File::create(to)?);
-            // без сжатия: .vpk почти не жмутся, а так большая сборка пишется за секунды
-            let o = zip::write::SimpleFileOptions::default().compression_method(zip::CompressionMethod::Stored);
-            w.start_file("README.txt", o)?;
-            w.write_all(README.as_bytes())?;
-            for (name, path) in &files {
-                let mut f = fs::File::open(path)?;
-                w.start_file(name.as_str(), o.large_file(f.metadata()?.len() >= u32::MAX as u64))?;
-                std::io::copy(&mut f, &mut w)?;
-            }
-            w.finish()?;
-            Ok(())
-        })();
-        if let Err(e) = r {
-            let _ = fs::remove_file(to);
-            return Err(e.to_string());
-        }
-        Ok(vpks.len())
-    }
-
-    /// Моды, которые автор приложил к конфигу.
-    pub fn cfg_mods(&self) -> Vec<Value> {
-        self.state.get("cfg").and_then(|c| c.get("mods")).and_then(Value::as_array).cloned().unwrap_or_default()
     }
 
     fn cfg_put(&mut self, foreign: &str, name: &str, sel: &Sel, mods: Value) -> R<Vec<(String, Value)>> {
@@ -1800,12 +1726,6 @@ impl Engine {
         });
         let mut keep: Vec<&String> = theirs.keys().collect();
         keep.sort();
-        let old = cvar_map(&String::from_utf8_lossy(&cur));
-        let mut ch: Vec<(String, String, String)> = theirs.iter().filter_map(|(k, v)| old.get(k).filter(|o| !same_val(o, v)).map(|o| (k.clone(), o.clone(), v.clone()))).collect();
-        ch.sort();
-        let added = theirs.keys().filter(|k| !old.contains_key(*k)).count();
-        let removed = old.keys().filter(|k| !theirs.contains_key(*k)).count();
-        let diff = json!({"changed": ch.iter().take(80).map(|c| json!([c.0, c.1, c.2])).collect::<Vec<_>>(), "changed_n": ch.len(), "added": added, "removed": removed});
         let mut says = Map::new();
         for (key, cvs) in &owners {
             let pak = key.strip_prefix("opt.").and_then(|id| by_id(arr(&self.pack, "option"), id)).is_some_and(|o| o.get("pak").is_some());
@@ -1823,9 +1743,59 @@ impl Engine {
             says.insert("fog.off".into(), (!Regex::new(r"(?m)^[ \t]*(?:NonTexturedGradientFog|CubemapFog|VolumetricFog)[ \t]+1\b").unwrap().is_match(&text)).into());
         }
         let turned = self.state.get("cfg").and_then(|c| c.get("on")).cloned().unwrap_or_else(|| json!([]));
-        self.state["cfg"] = json!({"name": name, "keep": keep, "off": prior, "on": turned, "says": says, "mods": mods, "diff": diff, "was": was});
+        self.state["cfg"] = json!({"name": name, "keep": keep, "off": prior, "on": turned, "says": says, "mods": mods, "was": was});
         self.save();
         Ok(off)
+    }
+
+    /// Всё ваше до «EMVASU cfg»: пункты, gameinfo.gi, video.txt и память о конфиге, если он уже стоял.
+    pub fn snapshot(&self, sel: &Sel) -> Value {
+        let video: Map<String, Value> = self.video_files().into_iter().filter_map(|p| fs::read_to_string(&p).ok().map(|t| (p, t.into()))).collect();
+        json!({"sel": sel, "video": video, "gi": fs::read_to_string(&self.gi).ok(), "cfg": self.state.get("cfg")})
+    }
+
+    /// Повторная установка не затирает самое первое.
+    pub fn keep_snapshot(&mut self, s: Value) {
+        if !self.has_snapshot() {
+            self.state["before_cfg"] = s;
+            self.save();
+        }
+    }
+
+    pub fn has_snapshot(&self) -> bool {
+        self.state.get("before_cfg").is_some_and(Value::is_object)
+    }
+
+    pub fn drop_snapshot(&mut self) {
+        if self.has_snapshot() {
+            self.state["before_cfg"] = Value::Null;
+            self.save();
+        }
+    }
+
+    /// Кладёт файлы на место и отдаёт прежние пункты; память стирается только при успехе.
+    pub fn take_snapshot(&mut self) -> R<Option<Sel>> {
+        if !self.has_snapshot() {
+            return Ok(None);
+        }
+        let s = self.state["before_cfg"].clone();
+        for (p, t) in s["video"].as_object().into_iter().flatten() {
+            fs::write(p, t.as_str().unwrap_or_default()).map_err(|e| e.to_string())?;
+        }
+        // обновление игры заменило gameinfo.gi: старую копию поверх нового не кладём
+        let ours = fs::read_to_string(&self.gi).is_ok_and(|t| t.contains(MARK));
+        if ours {
+            if let Some(gi) = s["gi"].as_str() {
+                fs::write(&self.gi, gi).map_err(|e| e.to_string())?;
+            }
+        }
+        self.state["cfg"] = if ours { s["cfg"].clone() } else { Value::Null };
+        if self.state["cfg"].is_null() {
+            let _ = fs::remove_file(self.mine_path());
+        }
+        self.drop_snapshot();
+        self.save();
+        Ok(s["sel"].as_object().cloned())
     }
 
     /// Возвращает ваш gameinfo.gi, каким он был до чужого конфига. Выдаёт пункты, которые конфиг выключил: (ключ, прежнее значение).
@@ -2972,24 +2942,13 @@ mod t {
         assert!(t.contains("// CompLock Pack Builder\n\t\t\"a\" \"1\"\n") && !t.contains("\"rate\"\n\t\t\"new\""));
         assert!(rebase_gameinfo("nothing", template).is_err());
     }
+    /// конфиг автора, который уезжает внутри exe, ставится и читается (lib нет в git: без него пропуск)
     #[test]
-    fn archive() {
-        let d = std::env::temp_dir().join(format!("vasu-arc-{}", std::process::id()));
-        fs::create_dir_all(d.join("addons")).unwrap();
-        fs::create_dir_all(d.join("cfg")).unwrap();
-        let d = slash(&d);
-        fs::write(format!("{d}/gameinfo.gi"), "gi").unwrap();
-        fs::write(format!("{d}/cfg/video.txt"), "video").unwrap();
-        fs::write(format!("{d}/addons/pak01_dir.vpk"), "vpk").unwrap();
-        fs::write(format!("{d}/addons/.dmm.json"), "{}").unwrap();
-        let e = Engine { state: json!({}), pack: json!({}), game: None, steam: None, citadel: d.clone(), addons: format!("{d}/addons"), gi: format!("{d}/gameinfo.gi"), store_dir: d.clone() };
-        let out = format!("{d}/out.zip");
-        assert_eq!(e.export_archive(Path::new(&out)).unwrap(), 1);
-        let z = zip::ZipArchive::new(fs::File::open(&out).unwrap()).unwrap();
-        let mut names: Vec<String> = z.file_names().filter_map(|n| n.ok().map(|n| n.to_string())).collect();
-        names.sort();
-        assert_eq!(names, ["README.txt", "citadel/addons/pak01_dir.vpk", "citadel/cfg/video.txt", "citadel/gameinfo.gi"]);
-        fs::remove_dir_all(&d).unwrap();
+    fn own_cfg() {
+        let read = |f: &str| fs::read_to_string(format!("{}/lib/{f}", env!("CARGO_MANIFEST_DIR"))).ok();
+        let (Some(gi), Some(sel)) = (read("emvasu_cfg.gi"), read("emvasu_sel.json")) else { return };
+        cfg_check(&gi).unwrap();
+        assert!(!serde_json::from_str::<Sel>(&sel).unwrap().is_empty());
     }
     #[test]
     fn config_swap() {
@@ -3015,9 +2974,6 @@ mod t {
         sel.insert("opt.gone".into(), true.into());
         sel.insert("opt.packed".into(), true.into());
         let off = e.cfg_put(theirs, "pro", &sel, json!([{"gb": "Mod/1", "name": "A"}])).unwrap();
-        assert_eq!(e.cfg_mods().len(), 1);
-        let df = e.cfg_diff();
-        assert_eq!((df["changed_n"].as_i64(), df["changed"][0][1].as_str(), df["changed"][0][2].as_str()), (Some(1), Some("1"), Some("2")), "{df}");
         assert_eq!(e.cfg_match("\"r_test\" \"1\"\n"), vec!["opt.x".to_string()], "файл уже содержит пункт целиком");
         assert!(e.cfg_match("\"r_test\" \"5\"\n").is_empty());
         assert_eq!(e.cfg_values("\"r_farz\" \"7000\"\n"), vec![("view.dist".to_string(), Value::from(7000))]);
@@ -3048,6 +3004,20 @@ mod t {
         let t = fs::read_to_string(&gi).unwrap();
         assert!(t.starts_with("mine") && t.contains("\"r_a\" \"1\"") && t.contains("\"r_c\" \"3\""), "{t}");
         e.cfg_back().unwrap();
+        // «Вернуть моё»: пункты и video.txt как до конфига; повторная установка память не затирает
+        fs::create_dir_all(format!("{d}/cfg")).unwrap();
+        let video = format!("{d}/cfg/video.txt");
+        fs::write(&video, "mine").unwrap();
+        let first = e.snapshot(&sel);
+        e.keep_snapshot(first);
+        fs::write(&video, "theirs").unwrap();
+        let second = e.snapshot(&Sel::new());
+        e.keep_snapshot(second);
+        e.cfg_put(theirs, "emvasu", &sel, json!([])).unwrap();
+        assert_eq!(e.take_snapshot().unwrap(), Some(sel.clone()));
+        assert!(fs::read_to_string(&gi).unwrap() == mine && e.cfg_name().is_none());
+        assert_eq!(fs::read_to_string(&video).unwrap(), "mine");
+        assert_eq!(e.take_snapshot().unwrap(), None);
         fs::remove_dir_all(&d).unwrap();
     }
     #[test]

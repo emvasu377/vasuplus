@@ -21,67 +21,6 @@ const EXTRA: &[(&str, &str)] = &[
 ];
 pub const FIRST_SLOT: i64 = 30;
 
-/// Что нашлось в скачанном архиве конфига: gameinfo.gi (выбранный) и есть ли рядом .vpk.
-pub struct CfgFound {
-    pub path: String,
-    pub text: String,
-    pub vpk: bool,
-    pub variants: usize,
-}
-
-/// Читает из архива (zip, rar, 7z) в памяти только gameinfo.gi, на диск ничего не пишет.
-/// hint: путь варианта из каталога (например «russian/gameinfo.gi»); иначе берётся файл ближе к корню.
-pub fn gameinfo_in_archive(data: &[u8], hint: &str) -> Result<CfgFound, String> {
-    use std::io::Read;
-    const MAX: u64 = 8 << 20;
-    let is_gi = |n: &str| n.rsplit(['/', '\\']).next().is_some_and(|b| b.eq_ignore_ascii_case("gameinfo.gi"));
-    let mut gis: Vec<(String, Vec<u8>)> = Vec::new();
-    let mut vpk = false;
-    if data.starts_with(&[b'7', b'z', 0xBC, 0xAF]) {
-        let err = |e: sevenz_rust2::Error| format!("не открыть 7z: {e}");
-        let mut r = sevenz_rust2::ArchiveReader::new(std::io::Cursor::new(data), sevenz_rust2::Password::empty()).map_err(err)?;
-        r.for_each_entries(|e, rd| {
-            let n = e.name().to_string();
-            vpk |= n.to_lowercase().ends_with(".vpk");
-            if !e.is_directory() && is_gi(&n) {
-                let mut b = Vec::new();
-                rd.take(MAX).read_to_end(&mut b)?;
-                gis.push((n, b));
-            } else {
-                std::io::copy(rd, &mut std::io::sink())?;
-            }
-            Ok(true)
-        }).map_err(err)?;
-    } else if data.starts_with(b"Rar!") {
-        let archive = std::panic::catch_unwind(|| rar_codec::Archive::open(data).map_err(|e| e.to_string())).unwrap_or_else(|_| Err("файл повреждён".into()))?;
-        for e in archive.entries() {
-            vpk |= e.name.to_lowercase().ends_with(".vpk");
-            if is_gi(&e.name) {
-                let b = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| archive.extract(e).map_err(|x| x.to_string()))).unwrap_or_else(|_| Err("файл повреждён".into()))?;
-                gis.push((e.name.to_string(), b));
-            }
-        }
-    } else {
-        let mut z = zip::ZipArchive::new(std::io::Cursor::new(data)).map_err(|_| "это не архив zip, rar или 7z".to_string())?;
-        for i in 0..z.len() {
-            let mut f = z.by_index(i).map_err(|e| e.to_string())?;
-            let n = f.name().map(|n| n.to_string()).unwrap_or_default();
-            vpk |= n.to_lowercase().ends_with(".vpk");
-            if f.is_file() && is_gi(&n) {
-                let mut b = Vec::new();
-                (&mut f).take(MAX).read_to_end(&mut b).map_err(|e| e.to_string())?;
-                gis.push((n, b));
-            }
-        }
-    }
-    let norm = |s: &str| s.replace('\\', "/").to_lowercase();
-    let h = norm(hint);
-    gis.sort_by_key(|(n, _)| (!(!h.is_empty() && norm(n).ends_with(&h)), n.matches(['/', '\\']).count(), norm(n)));
-    let variants = gis.len();
-    let (path, b) = gis.into_iter().next().ok_or("в архиве нет gameinfo.gi")?;
-    Ok(CfgFound { path, text: String::from_utf8_lossy(&b).into_owned(), vpk, variants })
-}
-
 /// Достаёт из 7z только .vpk: имя файла берётся без пути из архива, наружу из dir записать нельзя.
 fn un7z(src: &str, dir: &str) -> Result<Vec<String>, String> {
     let err = |e: sevenz_rust2::Error| format!("не распаковать 7z: {e}");
@@ -558,24 +497,6 @@ mod rar_test {
         println!("{vpks:?}");
         for v in vpks {
             println!("{v}: {} файлов, суммы сошлись", crate::vpk::read(&v).unwrap().len());
-        }
-    }
-}
-
-#[cfg(test)]
-mod real_archives {
-    /// Скачанные архивы конфигов (папка в VASU_ARCHIVES; имя «id__вариант.bin»): gameinfo.gi находится и проходит проверку.
-    #[test]
-    fn find_gameinfo() {
-        let Ok(dir) = std::env::var("VASU_ARCHIVES") else { return };
-        for f in std::fs::read_dir(dir).unwrap().flatten() {
-            let name = f.file_name().to_string_lossy().into_owned();
-            let hint = name.trim_end_matches(".bin").split("__").nth(1).unwrap_or("").replace('~', "/");
-            let r = super::gameinfo_in_archive(&std::fs::read(f.path()).unwrap(), &hint);
-            match r {
-                Ok(g) => println!("{name}: path={} vpk={} variants={} check={:?} bytes={}", g.path, g.vpk, g.variants, crate::engine::cfg_check(&g.text), g.text.len()),
-                Err(e) => println!("{name}: ERR {e}"),
-            }
         }
     }
 }

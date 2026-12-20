@@ -93,6 +93,11 @@ pub fn tr(s: &str) -> String {
 
 /// Куски строк, которые собираются через format!.
 const FRAG: &[(&str, &str)] = &[
+    ("Поставить конфиг EMVASU? Все ваши пункты, моды и настройки графики заменятся на настройки автора. Ваши запомнятся: вернуть их можно кнопкой «Вернуть моё» слева.", "Install the EMVASU config? All your options, mods and graphics settings become the author's. Yours are remembered: the «Restore mine» button on the left brings them back."),
+    ("Конфиг EMVASU установлен. Ваши настройки запомнены: вернуть их можно кнопкой «Вернуть моё» слева.", "The EMVASU config is installed. Your settings are remembered: the «Restore mine» button on the left brings them back."),
+    ("Возвращает ваши настройки, какими они были до конфига.", "Brings your settings back to how they were before the config."),
+    ("Ваши настройки возвращены.", "Your settings are back."),
+    ("Вернуть моё", "Restore mine"),
     ("цвет душ", "soul color"), ("эффекты душ в игре изменились: цвет не поставить", "the game's soul effects changed: the color can't be applied"),
     ("Не удалось найти папку Deadlock автоматически. Укажите её: обычно это ", "Couldn't find the Deadlock folder automatically. Choose it: usually it is "),
     ("Поставится. ", "Installable. "),
@@ -100,10 +105,10 @@ const FRAG: &[(&str, &str)] = &[
     ("стандартный скин", "default skin"),
     (" МБ", " MB"),
     ("Стоит чужой конфиг «", "Another player's config «"),
-    ("»: его параметры приложение не трогает. Свой gameinfo.gi можно вернуть во вкладке «Конфиги».", "» is installed: the app leaves its parameters alone. You can restore your own gameinfo.gi on the «Configs» tab."),
+    ("»: его параметры приложение не трогает. Свои настройки можно вернуть кнопкой «Вернуть моё» слева.", "» is installed: the app leaves its parameters alone. Restore your own settings with the «Restore mine» button on the left."),
     ("В вашем gameinfo.gi уже стоят параметры не от VASU+ (", "Your gameinfo.gi already has parameters that are not from VASU+ ("),
     (" шт.). Приложение их учло: пункты «Оптимизации» подстроены под файл, переключать заново не нужно (включено по файлу: ", " of them). The app took them into account: «Optimization» items follow the file, no need to switch them again (enabled from the file: "),
-    ("). Сам файл сохранён и не будет перезаписан. Вернуть прежний вид можно во вкладке «Конфиги».", "). The file is saved and will not be overwritten. You can restore it on the «Configs» tab."),
+    ("). Сам файл сохранён и не будет перезаписан.", "). The file is saved and will not be overwritten."),
     ("Конфиг «", "Config «"),
     (" установлен. Ваш прежний gameinfo.gi сохранён: вернуть его можно кнопкой «Вернуть мой gameinfo» во вкладке «Конфиги».", " is installed. Your previous gameinfo.gi is saved: restore it with «Restore my gameinfo» on the «Configs» tab."),
     ("» от ", "» by "),
@@ -1002,7 +1007,6 @@ const EXACT: &[(&str, &str)] = &[
     ("Игра запущена: выбор сохранён, но в игру попадёт после её закрытия и кнопки «Применить».", "The game is running: the choice is saved but reaches the game after you close it and press «Apply»."),
     ("⚠ Внимание", "⚠ Attention"),
     ("Сбросить всё?", "Reset everything?"),
-    ("Поставить конфиг EMVASU? Все ваши пункты, моды и настройки графики заменятся на настройки автора. Прежний gameinfo.gi сохранится рядом.", "Install the EMVASU config? All your options, mods and graphics settings will be replaced with the author's. Your current gameinfo.gi is kept next to it."),
     ("Ставит конфиг EMVASU. Ваш прежний gameinfo.gi сохраняется рядом.", "Installs the EMVASU config. Your current gameinfo.gi is kept next to it."),
     ("Ошибка", "Error"),
     ("Да", "Yes"),

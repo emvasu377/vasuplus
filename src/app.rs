@@ -11,8 +11,10 @@ use std::sync::Arc;
 
 const RESET_HINT: &str = "Всё, что поставило приложение, уберётся из игры, gameinfo.gi вернётся к состоянию до приложения.\nВсе пункты и все моды выключатся. Чужие файлы в addons не трогаются.\nИгра должна быть закрыта.";
 const SW_HINT:&str = "Включено: после «Применить» этот пункт запишется в игру.\nВыключено: пункт не ставится, в игре остаётся как без VASU+.";
-const EMVASU_ASK: &str = "Поставить конфиг EMVASU? Все ваши пункты, моды и настройки графики заменятся на настройки автора. Прежний gameinfo.gi сохранится рядом.";
-pub const TABS:&[(&str, &str)] = &[("Оптимизация", "▦"), ("EMVASU mods", "♥"), ("Мои моды", "★"), ("Моды", "⌕"), ("Графика", "◐"), ("Урон", "✦"), ("Конфиги", "⚙")];
+const EMVASU_ASK: &str = "Поставить конфиг EMVASU? Все ваши пункты, моды и настройки графики заменятся на настройки автора. Ваши запомнятся: вернуть их можно кнопкой «Вернуть моё» слева.";
+/// Имя, под которым учтён gameinfo.gi, уже стоявший до приложения: его возвращать некуда.
+const FOUND_CFG: &str = "текущий gameinfo.gi";
+pub const TABS:&[(&str, &str)] = &[("Оптимизация", "▦"), ("EMVASU mods", "♥"), ("Мои моды", "★"), ("Моды", "⌕"), ("Графика", "◐"), ("Урон", "✦")];
 
 pub enum Msg {
     Log(String),
@@ -82,13 +84,6 @@ pub struct Main {
     repairing: bool,
     /// идёт замер FPS
     pub benching: bool,
-    /// каталог готовых конфигов: {presets, community} или причина, почему не загрузился
-    pub cfg_cat: Option<Result<Value, String>>,
-    pub cfg_loading: bool,
-    /// gameinfo.gi готовых конфигов, прошедших проверку: ключ gh:<id> или gb:<id>
-    pub cfg_texts: HashMap<String, String>,
-    /// открытая страница сборки с GitHub (ключ из cfg_texts)
-    pub cfg_open: Option<String>,
     cfg_seen: bool,
 }
 
@@ -182,7 +177,7 @@ impl Main {
         }
         let tex = Tex { side_logo: blended(ctx, 176, SIDE, 1.0), wordmark: wordmark(ctx) };
         let mut m = Main { eng, sel, tab: 0, busy: false, status: String::new(), prog: 0.0, tx, rx, running, tex, bufs: HashMap::new(),
-            db: db::Db::default(), mods_ver: 0, conf: HashMap::new(), conf_ver: u64::MAX, ctx: ctx.clone(), asked: false, detail: None, view3d: None, update: None, repairing: false, benching: false, cfg_cat: None, cfg_loading: false, cfg_texts: HashMap::new(), cfg_open: None, cfg_seen: false };
+            db: db::Db::default(), mods_ver: 0, conf: HashMap::new(), conf_ver: u64::MAX, ctx: ctx.clone(), asked: false, detail: None, view3d: None, update: None, repairing: false, benching: false, cfg_seen: false };
         {
             let (tx, ctx) = (m.tx.clone(), ctx.clone());
             std::thread::spawn(move || {
@@ -364,6 +359,7 @@ impl Main {
             msg_err(&e);
             return;
         }
+        self.eng.drop_snapshot();
         for o in self.eng.items_mut() {
             o["enabled"] = false.into();
         }
@@ -380,26 +376,6 @@ impl Main {
     pub fn game_on(&self) -> bool {
         self.running.load(Ordering::Relaxed)
     }
-    /// «Конфиги»: поставить чужой gameinfo.gi (ваш прежний остаётся рядом), сказать, что выключено, и открыть нужную вкладку.
-    pub fn cfg_install(&mut self) {
-        if self.busy || self.game_on() {
-            msg_err("Deadlock запущен. Закройте игру и повторите.");
-            return;
-        }
-        if self.eng.game.is_none() {
-            msg_err("Папка Deadlock не найдена. Нажмите на надпись под логотипом, чтобы указать её.");
-            return;
-        }
-        let Some(p) = rfd::FileDialog::new().set_title(tr("Конфиг: файл VASU+ или gameinfo.gi другого игрока")).add_filter(tr("Конфиг"), &["vasucfg", "gi", "txt"]).add_filter(tr("Все файлы"), &["*"]).pick_file() else { return };
-        let text = match std::fs::read(&p) {
-            Ok(b) => String::from_utf8_lossy(&b).into_owned(),
-            Err(e) => return msg_err(&e.to_string()),
-        };
-        let is_gi = p.file_name().is_some_and(|f| f.eq_ignore_ascii_case("gameinfo.gi"));
-        let name = if is_gi { p.parent().and_then(|d| d.file_name()) } else { p.file_stem() }.map(|s| s.to_string_lossy().into_owned()).unwrap_or_else(|| "конфиг".into());
-        self.cfg_from_text(&text, &name);
-    }
-
     pub fn emvasu_cfg(&mut self) {
         if self.busy || self.game_on() {
             return msg_err("Deadlock запущен. Закройте игру и повторите.");
@@ -416,11 +392,14 @@ impl Main {
         if !yes {
             return;
         }
-        self.cfg_from_text(&text, "EMVASU cfg");
+        // всё ваше до установки: «Вернуть моё» ставит это обратно
+        let mine = self.eng.snapshot(&self.cur_sel());
+        self.cfg_apply(&text, "EMVASU cfg", false);
         // gameinfo.gi не встал (причину уже показали): пункты не трогаем
         if self.eng.cfg_name().as_deref() != Some("EMVASU cfg") {
             return;
         }
+        self.eng.keep_snapshot(mine);
         // все пункты, моды и настройки графики как у автора, и сразу в игру
         self.sel.extend(sel);
         self.bufs.clear();
@@ -428,188 +407,6 @@ impl Main {
         self.apply();
     }
 
-    /// Файл VASU+ несёт и gameinfo.gi, и список модов автора; обычный gameinfo.gi идёт как есть.
-    fn cfg_from_text(&mut self, text: &str, name: &str) {
-        match serde_json::from_str::<Value>(text).ok().filter(|v| v.get("vasu_cfg").is_some()) {
-            Some(v) => self.cfg_apply(v["gameinfo"].as_str().unwrap_or_default(), v["name"].as_str().filter(|s| !s.is_empty()).unwrap_or(name), v["mods"].clone(), false, v["author"].as_str().unwrap_or_default()),
-            None => self.cfg_apply(text, name, json!([]), false, ""),
-        }
-    }
-
-    /// «Сохранить мой конфиг»: gameinfo.gi, который сейчас в игре, и список скачанных модов с GameBanana.
-    pub fn cfg_export(&mut self) {
-        if self.nick().is_empty() {
-            return msg_info("Сначала впишите свой ник в поле «Ваш профиль» вверху вкладки «Конфиги»: он подпишет конфиг, когда его будут ставить другие.");
-        }
-        let Some(p) = rfd::FileDialog::new().set_title(tr("Сохранить мой конфиг")).set_file_name("moy-konfig.vasucfg").add_filter(tr("Конфиг"), &["vasucfg"]).save_file() else { return };
-        self.cfg_write(&p);
-    }
-
-    /// «Архив для ручной установки»: то, что стоит в игре сейчас, одним zip.
-    pub fn cfg_export_archive(&mut self) {
-        let Some(p) = rfd::FileDialog::new().set_title(tr("Сохранить архив для ручной установки")).set_file_name("moy-konfig.zip").add_filter(tr("Архив"), &["zip"]).save_file() else { return };
-        match self.eng.export_archive(&p) {
-            Ok(n) => msg_info(&format!("Архив сохранён, файлов модов в нём: {n}. Как поставить вручную, написано внутри, в файле README.txt.")),
-            Err(e) => msg_err(&format!("Не удалось собрать архив: {e}")),
-        }
-    }
-
-    /// Описание конфига для страницы GameBanana: что изменено в gameinfo.gi и какие файлы затронуты. ru: язык; max: сколько параметров перечислить.
-    fn cfg_describe(&self, ru: bool, max: usize) -> String {
-        let l = |r: &str, e: &str| if ru { r.to_string() } else { e.to_string() };
-        let mut s = format!("{}\n\n", if ru { format!("Конфиг {} для Deadlock, собран в VASU+.", self.nick()) } else { format!("Deadlock config by {}, made with VASU+.", self.nick()) });
-        match self.eng.cfg_changes() {
-            Some((ch, add)) => {
-                s += &format!("{}\n", if ru { format!("gameinfo.gi: изменено значений {}, добавлено параметров {}.", ch.len(), add.len()) } else { format!("gameinfo.gi: {} values changed, {} parameters added.", ch.len(), add.len()) });
-                let all: Vec<String> = ch.iter().map(|(k, o, n)| format!("• {k}: {o} → {n}")).chain(add.iter().map(|(k, v)| format!("• {k} = {v} ({})", l("новый", "new")))).collect();
-                s += &all.iter().take(max).cloned().collect::<Vec<_>>().join("\n");
-                if all.len() > max {
-                    s += &if ru { format!("\n… и ещё {}", all.len() - max) } else { format!("\n… and {} more", all.len() - max) };
-                }
-                s += "\n";
-            }
-            None => s += &format!("{}\n", l("gameinfo.gi: чистой копии файла игры для сравнения нет, список изменений не составлен.", "gameinfo.gi: no clean copy of the game file to compare with, so no change list.")),
-        }
-        s += &format!("\n{}\n• citadel/gameinfo.gi\n", l("Какие файлы менялись:", "Files changed:"));
-        let mut n = 0;
-        for e in self.eng.items().iter().filter(|e| crate::mods::enabled(e) && crate::mods::slot(e) > 0) {
-            let t = crate::mods::s(e, "title");
-            let t = if t.is_empty() { crate::mods::s(e, "name") } else { t };
-            let link = crate::mods::s(e, "gb").split_once('/').map(|(k, r)| format!(" https://gamebanana.com/{}s/{r}", k.to_lowercase())).unwrap_or_default();
-            s += &format!("• citadel/addons/pak{:02}_dir.vpk: {t}{link}\n", crate::mods::slot(e));
-            n += 1;
-        }
-        if n == 0 {
-            s += &format!("{}\n", l("Файлов модов нет: только gameinfo.gi.", "No mod files, only gameinfo.gi."));
-        }
-        s + &format!("\n{}", l("В конфиге нет читов и ускорения игры.", "The config has no cheats or game speed changes."))
-    }
-
-    /// «Опубликовать»: одним нажатием собирает zip (gameinfo.gi для Mod Manager, .vasucfg со списком модов и описание) на рабочем столе,
-    /// показывает его в проводнике, кладёт описание в буфер и открывает страницу загрузки GameBanana. Не вошли в аккаунт: сайт сам попросит войти.
-    /// Выкладывает человек сам под своей учётной записью: приложение ничего не отправляет.
-    pub fn cfg_publish(&mut self) {
-        use std::io::Write;
-        if self.nick().is_empty() {
-            return msg_info("Сначала впишите свой ник в поле «Ваш профиль» вверху вкладки «Конфиги»: он подпишет конфиг, когда его будут ставить другие.");
-        }
-        let (doc, n) = match self.cfg_doc("VASU+ config") {
-            Ok(d) => d,
-            Err(e) => return msg_err(&e),
-        };
-        let gi = std::fs::read(&self.eng.gi).unwrap_or_default();
-        let (en, ru) = (self.cfg_describe(false, 200), self.cfg_describe(!crate::i18n::en(), 18));
-        let desk = std::env::var("USERPROFILE").map(|u| std::path::PathBuf::from(u).join("Desktop")).unwrap_or_default();
-        let nick: String = self.nick().chars().filter(|c| c.is_alphanumeric() || " -_".contains(*c)).collect();
-        let zip = desk.join(format!("{nick} - VASU+ config.zip"));
-        let r = (|| -> Result<(), String> {
-            let mut w = zip::ZipWriter::new(std::fs::File::create(&zip).map_err(|e| e.to_string())?);
-            let o = zip::write::SimpleFileOptions::default().compression_method(zip::CompressionMethod::Deflated);
-            for (name, data) in [("gameinfo.gi", gi.as_slice()), ("moy-konfig.vasucfg", doc.as_bytes()), ("description.txt", en.as_bytes())] {
-                w.start_file(name, o).map_err(|e| e.to_string())?;
-                w.write_all(data).map_err(|e| e.to_string())?;
-            }
-            w.finish().map_err(|e| e.to_string())?;
-            Ok(())
-        })();
-        if let Err(e) = r {
-            return msg_err(&format!("Не удалось собрать архив на рабочем столе: {e}"));
-        }
-        self.ctx.copy_text(en);
-        let _ = std::process::Command::new("explorer").arg(format!("/select,{}", zip.display())).spawn();
-        crate::win::open("https://gamebanana.com/mods/add");
-        msg_info(&format!("{ru}\n\nАрхив «{nick} - VASU+ config.zip» (модов в списке: {n}) лежит на рабочем столе. Описание на английском уже в буфере обмена: вставьте его в описание мода. Открылась страница загрузки GameBanana: если вы не вошли в аккаунт, сайт сам попросит войти. Игра Deadlock, название, перетащите архив и опубликуйте. Приложение само ничего не отправляет."));
-    }
-    /// Текст файла .vasucfg: gameinfo.gi, который сейчас в игре, и включённые моды с GameBanana. (текст, число модов)
-    /// Ник из локального профиля: подписывает ваши конфиги.
-    pub fn nick(&self) -> String {
-        self.eng.state.get("nick").and_then(Value::as_str).unwrap_or_default().trim().to_string()
-    }
-
-    fn cfg_doc(&self, name: &str) -> Result<(String, usize), String> {
-        let gi = std::fs::read_to_string(&self.eng.gi).map_err(|e| e.to_string())?;
-        let mut mods: Vec<Value> = Vec::new();
-        for e in self.eng.items().iter().filter(|e| crate::mods::enabled(e) && !crate::mods::s(e, "gb").is_empty()) {
-            let gb = crate::mods::s(e, "gb");
-            if !mods.iter().any(|x| x["gb"] == gb) {
-                let t = crate::mods::s(e, "title");
-                mods.push(json!({"gb": gb, "name": if t.is_empty() { crate::mods::s(e, "name") } else { t }}));
-            }
-        }
-        let doc = json!({"vasu_cfg": 1, "name": name, "author": self.nick(), "gameinfo": gi, "mods": mods});
-        Ok((serde_json::to_string_pretty(&doc).map_err(|e| e.to_string())?, mods.len()))
-    }
-
-    fn cfg_write(&mut self, p: &std::path::Path) {
-        let name = p.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
-        match self.cfg_doc(&name).and_then(|(d, n)| std::fs::write(p, d).map(|_| n).map_err(|e| e.to_string())) {
-            Ok(n) => msg_info(&format!("Конфиг сохранён вместе со списком модов: {n}. Моды в файл не кладутся, только ссылки на них.")),
-            Err(e) => msg_err(&e),
-        }
-    }
-    /// Готовый конфиг из каталога: файл уже скачан и проверен при загрузке каталога.
-    pub fn cfg_install_known(&mut self, key: &str, name: &str, author: &str) {
-        if self.busy || self.game_on() {
-            return msg_err("Deadlock запущен. Закройте игру и повторите.");
-        }
-        let Some(t) = self.cfg_texts.get(key).cloned() else { return msg_err("Конфиг ещё не загрузился, подождите.") };
-        self.cfg_apply(&t, name, json!([]), false, author);
-    }
-    /// Каталог готовых конфигов (api.deadlockmods.app), один раз за запуск. Каждый конфиг сразу скачивается и проверяется той же проверкой, что и установка:
-    /// в записи каталога поле check пустое (поставится) или с причиной отказа.
-    pub fn cfg_catalog(&mut self) {
-        if self.cfg_cat.is_some() || self.cfg_loading {
-            return;
-        }
-        self.cfg_loading = true;
-        let (tx, ctx) = (self.tx.clone(), self.ctx.clone());
-        std::thread::spawn(move || {
-            let mut texts: HashMap<String, String> = HashMap::new();
-            let r = crate::browse::get("https://api.deadlockmods.app/api/v2/perf-catalog").and_then(|b| serde_json::from_slice::<Value>(&b).map_err(|e| e.to_string())).map(|v| {
-                let (mut presets, mut com) = (Vec::new(), Vec::new());
-                for mut p in v["presets"].as_array().cloned().unwrap_or_default() {
-                    let s = p["source"].clone();
-                    if s["kind"] != "github" {
-                        continue;
-                    }
-                    let sv = |k: &str| s[k].as_str().unwrap_or_default().to_string();
-                    let url = format!("https://raw.githubusercontent.com/{}/{}/{}", sv("repo"), sv("commit"), sv("path").split('/').map(crate::browse::enc).collect::<Vec<_>>().join("/"));
-                    let got = crate::browse::get(&url).map(|b| String::from_utf8_lossy(&b).into_owned()).map_err(|e| format!("не скачался ({e})")).and_then(|t| crate::engine::cfg_check(&t).map(|_| t));
-                    p["check"] = match got {
-                        Ok(t) => {
-                            texts.insert(format!("gh:{}", p["id"].as_str().unwrap_or_default()), t);
-                            "".into()
-                        }
-                        Err(e) => e.into(),
-                    };
-                    presets.push(p);
-                }
-                for mut x in v["community"].as_array().cloned().unwrap_or_default() {
-                    let (file, hint) = (x["fileId"].as_i64().unwrap_or(0), x["variantHint"].as_str().unwrap_or_default().to_string());
-                    let got = crate::browse::get(&format!("https://gamebanana.com/dl/{file}")).map_err(|e| format!("архив не скачался ({e})")).and_then(|b| crate::mods::gameinfo_in_archive(&b, &hint)).and_then(|f| {
-                        if f.vpk {
-                            return Err("кроме gameinfo.gi в архиве есть файлы модов (VPK), целиком из этой вкладки такой конфиг не ставится".to_string());
-                        }
-                        crate::engine::cfg_check(&f.text).map(|_| f.text)
-                    });
-                    x["check"] = match got {
-                        Ok(t) => {
-                            texts.insert(format!("gb:{}", x["gamebananaId"].as_i64().unwrap_or(0)), t);
-                            "".into()
-                        }
-                        Err(e) => e.into(),
-                    };
-                    com.push(x);
-                }
-                json!({"presets": presets, "community": com})
-            });
-            Main::post(&tx, &ctx, move |m| {
-                m.cfg_loading = false;
-                m.cfg_texts = texts;
-                m.cfg_cat = Some(r);
-            });
-        });
-    }
     /// found: файл уже стоял в игре до запуска приложения, а не выбран сейчас.
     /// При запуске: в gameinfo.gi уже стоит чужое (другой менеджер, конфиг вручную): учесть это в пунктах и предупредить.
     fn cfg_detect(&mut self) {
@@ -618,20 +415,16 @@ impl Main {
         }
         self.cfg_seen = true;
         if let Some(t) = self.eng.gi_foreign() {
-            self.cfg_apply(&t, "текущий gameinfo.gi", json!([]), true, "");
+            self.cfg_apply(&t, FOUND_CFG, true);
         }
     }
 
-    fn cfg_apply(&mut self, text: &str, name: &str, mods: Value, found: bool, author: &str) {
+    fn cfg_apply(&mut self, text: &str, name: &str, found: bool) {
         let sel = self.cur_sel();
-        let off = match self.eng.cfg_install(text, name, &sel, mods) {
+        let off = match self.eng.cfg_install(text, name, &sel, json!([])) {
             Ok(o) => o,
             Err(e) => return if !found { msg_err(&e) },
         };
-        if !author.trim().is_empty() {
-            self.eng.state["cfg"]["author"] = author.trim().into();
-            self.eng.save();
-        }
         for (k, _) in &off {
             self.sel.insert(k.clone(), Value::Bool(k == "fov.auto"));
             self.changed(k);
@@ -653,34 +446,18 @@ impl Main {
         let set: Vec<String> = on.iter().cloned().chain(values.iter().map(|v| v.0.clone())).collect();
         let synced = off.iter().map(|o| &o.0).chain(&have).chain(values.iter().map(|v| &v.0)).filter_map(|k| self.sel.get(k).map(|v| (k.clone(), v.clone()))).collect();
         self.eng.cfg_synced(&set, &synced);
-        let mut msg = if found {
-            format!("В вашем gameinfo.gi уже стоят параметры не от VASU+ ({} шт.). Приложение их учло: пункты «Оптимизации» подстроены под файл, переключать заново не нужно (включено по файлу: {}). Сам файл сохранён и не будет перезаписан. Вернуть прежний вид можно во вкладке «Конфиги».", crate::engine::cvar_count(text), on.len())
-        } else {
-            format!("Конфиг «{name}»{} установлен. Ваш прежний gameinfo.gi сохранён: вернуть его можно кнопкой «Вернуть мой gameinfo» во вкладке «Конфиги».", if author.trim().is_empty() { String::new() } else { format!(" {} {}", tr("от"), author.trim()) })
-        };
+        // EMVASU cfg следом заменяет все пункты на авторские: перечислять выключенное нечего
+        if !found {
+            return msg_info("Конфиг EMVASU установлен. Ваши настройки запомнены: вернуть их можно кнопкой «Вернуть моё» слева.");
+        }
+        let mut msg = format!("В вашем gameinfo.gi уже стоят параметры не от VASU+ ({} шт.). Приложение их учло: пункты «Оптимизации» подстроены под файл, переключать заново не нужно (включено по файлу: {}). Сам файл сохранён и не будет перезаписан.", crate::engine::cvar_count(text), on.len());
         let shown: Vec<_> = off.iter().filter(|o| !values.iter().any(|v| v.0 == o.0)).collect();
-        if shown.is_empty() {
-            msg += "\n\nПараметры из «Оптимизации» с ним не спорят, всё осталось включённым.";
-        } else {
+        if !shown.is_empty() {
             msg += "\n\nВыключены пункты «Оптимизации», которых в конфиге нет или которые он задаёт по-своему:";
             for (k, _) in shown {
                 msg += &format!("\n• {} (вкладка «{}»)", crate::tabs::cfg_item(self, k).0, crate::tabs::cfg_item(self, k).1);
             }
             msg += "\n\nСейчас откроется первая из них.";
-        }
-        let d = self.eng.cfg_diff();
-        if d["changed_n"].as_i64().unwrap_or(0) + d["added"].as_i64().unwrap_or(0) + d["removed"].as_i64().unwrap_or(0) > 0 {
-            msg += &format!("\n\nЧем файл отличается от прежнего: значений изменено {}, параметров добавлено {}, убрано {}.", d["changed_n"], d["added"], d["removed"]);
-            msg += "\nПолный список: вкладка «Конфиги», плитка «Что изменилось».";
-        }
-        let mods = self.eng.cfg_mods();
-        if !mods.is_empty() {
-            let missing = mods.iter().filter(|x| !self.eng.items().iter().any(|e| crate::mods::s(e, "gb") == x["gb"].as_str().unwrap_or_default())).count();
-            msg += &if missing == 0 {
-                format!("\n\nАвтор конфига пользуется {} модами, все они у вас уже есть, скачивать ничего не нужно.", mods.len())
-            } else {
-                format!("\n\nАвтор конфига пользуется {} модами, у вас нет {missing}. Ставить их не обязательно: конфиг работает и без них. Список со ссылками во вкладке «Конфиги», ничего само не скачивается.", mods.len())
-            };
         }
         msg_info(&msg);
         if let Some((k, _)) = off.first() {
@@ -688,24 +465,47 @@ impl Main {
         }
     }
 
-    /// «Вернуть мой gameinfo»: прежний файл на месте, выключенные конфигом пункты снова как были.
+    /// «Вернуть моё»: gameinfo.gi, video.txt и пункты, какими были до «EMVASU cfg».
     pub fn cfg_restore(&mut self) {
         if self.busy || self.game_on() {
-            msg_err("Deadlock запущен. Закройте игру и повторите.");
-            return;
+            return msg_err("Deadlock запущен. Закройте игру и повторите.");
         }
-        match self.eng.cfg_restore() {
+        match self.eng.take_snapshot() {
             Err(e) => msg_err(&e),
-            Ok(prior) => {
-                for (k, v) in &prior {
-                    self.sel.insert(k.clone(), v.clone());
-                    self.changed(k);
-                }
+            Ok(Some(sel)) => {
+                self.sel = sel;
+                self.bufs.clear();
                 self.save_sel();
-                self.eng.cfg_synced(&[], &Sel::from_iter(prior));
-                msg_info("Ваш прежний gameinfo.gi возвращён. Выключенные конфигом пункты включены, как были.");
+                self.apply();
+                msg_info("Ваши настройки возвращены.");
+            }
+            // конфиг поставлен старой сборкой: пункты «как было» лежат в памяти самого конфига
+            Ok(None) => {
+                let was = self.eng.state["cfg"]["was"].as_object().cloned();
+                match self.eng.cfg_restore() {
+                    Err(e) => msg_err(&e),
+                    Ok(prior) => {
+                        if let Some(mut w) = was {
+                            w.remove("mod.hitflash");
+                            self.sel = w;
+                        }
+                        for (k, v) in &prior {
+                            self.sel.insert(k.clone(), v.clone());
+                            self.changed(k);
+                        }
+                        self.bufs.clear();
+                        self.save_sel();
+                        self.eng.cfg_synced(&[], &Sel::from_iter(prior));
+                        self.apply();
+                        msg_info("Ваши настройки возвращены.");
+                    }
+                }
             }
         }
+    }
+
+    pub fn can_restore(&self) -> bool {
+        self.eng.has_snapshot() || self.eng.cfg_name().is_some_and(|n| n != FOUND_CFG)
     }
 
     /// Открывает «Оптимизацию» на группе, где лежит пункт.
@@ -1054,8 +854,7 @@ impl Main {
                     2 => crate::tabs::tab_mine(self, ui),
                     3 => db::tab_db(self, ui),
                     4 => crate::tabs::tab_gfx(self, ui),
-                    5 => crate::tabs::tab_damage(self, ui),
-                    _ => crate::tabs::tab_cfg(self, ui),
+                    _ => crate::tabs::tab_damage(self, ui),
                 }
                 ui.add_space(20.0);
             });
@@ -1243,6 +1042,16 @@ impl Main {
         if resp.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text(tr("Ставит конфиг EMVASU. Ваш прежний gameinfo.gi сохраняется рядом.")).clicked() {
             self.emvasu_cfg();
         }
+        if self.can_restore() {
+            let (r, resp) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 36.0), Sense::click());
+            if resp.hovered() {
+                ui.painter().rect_filled(r, CornerRadius::same(4), GLOW);
+            }
+            nav_text(ui, r, "↺", "Вернуть моё", if resp.hovered() { BG } else { ACCT });
+            if resp.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text(tr("Возвращает ваши настройки, какими они были до конфига.")).clicked() {
+                self.cfg_restore();
+            }
+        }
         // перенос из Mod Manager виден с любой вкладки и пропадает, когда переносить нечего
         if db::can_import(self) {
             let (r, resp) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 36.0), Sense::click());
@@ -1323,8 +1132,8 @@ fn voice_all_on(sel: &mut engine::Sel) {
 
 /// Коротко о версии для окна после обновления (русский, английский). При выходе новой версии заменить.
 const NEWS: (&str, &str) = (
-    "• Паки CompLock скачиваются и без VPN: приложение берёт их из копии на GitHub, а сайт остался запасным.\n• Ошибка: чужой конфиг не выключал пункты «Оптимизации», которых в нём нет.\n• У «Урезанных частиц» есть предупреждение: будет плохо видно 1-й спелл Paige и огненную дорожку Infernus.\n• Конфиги: новая плитка «Архив для ручной установки» (gameinfo.gi, video.txt и моды из addons).\n• Конфиги: FOV и дальность прорисовки из чужого конфига теперь видны в настройках.\n• Конфиги: на плитках видно, что задано в чужом конфиге и что было у вас.\n• Конфиги: в подписях и изменениях стоит ник автора конфига; для выгрузки нужен ваш ник.\n• HUD++: окно настроек в игре стало шире, а подписи крупнее.\n• HUD++: во вкладке Colors можно менять цвет плашек команд, душ (число и значок) и колбы уровня.\n• Цвета в игре и в VASU+ выбираются квадратиками: все сразу, без панели.\n• HUD++: окно настроек можно перетаскивать за шапку.\n• Новое: цвет летящих душ (VASU+ → Custom HUD colors).\n• Новое: цвет фона за портретами героев, отдельно для каждой команды.\n• Новое: кнопка «EMVASU cfg» в меню слева ставит все настройки автора одним нажатием.\n• Меню слева стало компактнее.",
-    "• CompLock packs now download without a VPN: the app takes them from a copy on GitHub, with the site as a fallback.\n• Fixed: a foreign config did not turn off the «Optimization» settings it doesn't contain.\n• Trimmed particles now warn that Paige's 1st spell and Infernus's fire trail get hard to see.\n• Configs: new «Archive for manual install» tile (gameinfo.gi, video.txt and the mods from addons).\n• Configs: FOV and view distance from a foreign config now show in the settings.\n• Configs: tiles show what the foreign config sets and what you had.\n• Configs: labels and changes carry the config author's nickname; saving yours needs a nickname.\n• HUD++: the in-game settings window is wider and its text bigger.\n• HUD++: the Colors tab now sets the team plates, the souls (number and icon) and the level jar.\n• Colors in the game and in VASU+ are picked from swatches: all visible, no panel.\n• HUD++: the settings window can be dragged by its header.\n• New: color of the flying souls (VASU+ → Custom HUD colors).\n• New: background color behind the hero portraits, per team.\n• New: the «EMVASU cfg» button in the left menu installs all of the author's settings in one click.\n• The left menu is more compact.",
+    "• Паки CompLock скачиваются и без VPN: приложение берёт их из копии на GitHub, а сайт остался запасным.\n• Ошибка: чужой конфиг не выключал пункты «Оптимизации», которых в нём нет.\n• У «Урезанных частиц» есть предупреждение: будет плохо видно 1-й спелл Paige и огненную дорожку Infernus.\n• Вкладка «Конфиги» убрана: готовые конфиги, импорт и выгрузка больше не нужны.\n• Новая кнопка «Вернуть моё» возвращает ваши настройки после «EMVASU cfg».\n• HUD++: окно настроек в игре стало шире, а подписи крупнее.\n• HUD++: во вкладке Colors можно менять цвет плашек команд, душ (число и значок) и колбы уровня.\n• Цвета в игре и в VASU+ выбираются квадратиками: все сразу, без панели.\n• HUD++: окно настроек можно перетаскивать за шапку.\n• Новое: цвет летящих душ (VASU+ → Custom HUD colors).\n• Новое: цвет фона за портретами героев, отдельно для каждой команды.\n• Новое: кнопка «EMVASU cfg» в меню слева ставит все настройки автора одним нажатием.\n• Меню слева стало компактнее.",
+    "• CompLock packs now download without a VPN: the app takes them from a copy on GitHub, with the site as a fallback.\n• Fixed: a foreign config did not turn off the «Optimization» settings it doesn't contain.\n• Trimmed particles now warn that Paige's 1st spell and Infernus's fire trail get hard to see.\n• The «Configs» tab is gone: ready-made configs, import and export were removed.\n• New «Restore mine» button brings your settings back after «EMVASU cfg».\n• HUD++: the in-game settings window is wider and its text bigger.\n• HUD++: the Colors tab now sets the team plates, the souls (number and icon) and the level jar.\n• Colors in the game and in VASU+ are picked from swatches: all visible, no panel.\n• HUD++: the settings window can be dragged by its header.\n• New: color of the flying souls (VASU+ → Custom HUD colors).\n• New: background color behind the hero portraits, per team.\n• New: the «EMVASU cfg» button in the left menu installs all of the author's settings in one click.\n• The left menu is more compact.",
 );
 
 pub fn dlg_open() -> bool {

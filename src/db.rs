@@ -952,7 +952,6 @@ pub fn page_view(m: &mut Main, ui: &mut Ui) {
                     }
                 }
                 if m.tab == 6 {
-                    crate::tabs::cfg_block(m, ui, &format!("gb:{rid}"));
                 }
                 view_block(m, ui, &key);
                 ui.add_space(8.0);
@@ -1416,7 +1415,7 @@ fn tile(ui: &mut Ui, w: f32, img: Option<&str>, title: &str, text: &str, tag: &s
     let inner = egui::Rect::from_min_max(pic.left_bottom(), rect.max).shrink2(Vec2::new(10.0, 6.0));
     let mut c = ui.new_child(egui::UiBuilder::new().max_rect(inner).layout(Layout::top_down(Align::Min)));
     c.set_clip_rect(inner.intersect(ui.clip_rect()));
-    let (mut newv, mut trash) = (None, false);
+    let (mut newv, mut trash, mut over) = (None, false, false);
     c.add(egui::Label::new(tb(title, 15.0, TXT)).truncate());
     c.add(egui::Label::new(t(text.replace('\n', " "), 12.5, MUT)).truncate());
     c.add_space(4.0);
@@ -1429,7 +1428,13 @@ fn tile(ui: &mut Ui, w: f32, img: Option<&str>, title: &str, text: &str, tag: &s
             if del {
                 trash = pill_btn(ui, "🗑", CARD2, BAD, 13.0, Vec2::new(7.0, 3.0)).on_hover_text(crate::i18n::tr("Удалить мод")).clicked();
             }
-            badge(ui, tag, "acc");
+            // длинная метка наезжала на тумблер: не влезает в строку, ставим на картинку
+            let text = egui::WidgetText::from(tb(tag, 12.0, TXT)).into_galley(ui, Some(egui::TextWrapMode::Extend), f32::INFINITY, egui::FontSelection::Default);
+            if text.size().x + 16.0 <= ui.available_width() {
+                badge(ui, tag, "acc");
+            } else {
+                over = true;
+            }
             // остаток строки: длинный статус обрезается, а не наезжает на метку
             ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
                 // «включён/выключено» уже показывает тумблер: словами только то, чего по нему не видно
@@ -1439,6 +1444,10 @@ fn tile(ui: &mut Ui, w: f32, img: Option<&str>, title: &str, text: &str, tag: &s
             });
         });
     });
+    if over {
+        let mut o = ui.new_child(egui::UiBuilder::new().max_rect(pic.shrink(6.0)).layout(Layout::bottom_up(Align::Min)));
+        badge(&mut o, tag, "acc");
+    }
     (resp.clicked() && !trash, newv, trash)
 }
 fn own_image(k: &str) -> Option<String> {
