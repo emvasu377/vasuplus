@@ -519,6 +519,9 @@ impl Main {
     }
 
     pub fn set_hitflash(&mut self, on: bool) {
+        if on {
+            return msg_info("Белая вспышка временно выключена: после обновления Deadlock она оставляет магазин пустым. Вернём в одной из следующих версий.");
+        }
         for e in self.eng.items_mut().iter_mut().filter(|e| crate::mods::s(e, "name") == "VASU+ Hit Flash") {
             e["enabled"] = on.into();
         }
@@ -1132,8 +1135,8 @@ fn voice_all_on(sel: &mut engine::Sel) {
 
 /// Коротко о версии для окна после обновления (русский, английский). При выходе новой версии заменить.
 const NEWS: (&str, &str) = (
-    "• Вкладка «Конфиги» убрана: готовые конфиги, импорт и выгрузка больше не нужны.\n• Новая кнопка «Вернуть моё» возвращает ваши настройки после «EMVASU cfg».\n• Обновлён «EMVASU cfg»: новые настройки автора.\n• Ошибка: длинная метка на плитке мода закрывала тумблер.",
-    "• The «Configs» tab is gone: ready-made configs, import and export were removed.\n• New «Restore mine» button brings your settings back after «EMVASU cfg».\n• «EMVASU cfg» updated with the author's new settings.\n• Fixed: a long label on a mod tile covered the toggle.",
+    "• Исправлен пустой магазин после обновления Deadlock.\n• «Белая вспышка врага» (VASU+ Hit Flash) временно выключена: из-за неё магазин не открывался.\n• Магазин теперь берётся из игры, а не из HUD++.\n• Если магазин всё ещё пуст, закройте игру и нажмите «Проверить».",
+    "• Fixed the empty shop after the Deadlock update.\n• The white enemy flash (VASU+ Hit Flash) is turned off for now: it broke the shop.\n• The shop now comes from the game, not from HUD++.\n• If the shop is still empty, close the game and press \"Check\".",
 );
 
 pub fn dlg_open() -> bool {

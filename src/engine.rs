@@ -122,6 +122,15 @@ pub fn add_part(id: &str) -> R<()> {
 }
 
 /// Моды автора, которые отмечаются при первой установке (все вшиты в exe, имена из SEEDS).
+// временно выключен: его файл данных старше игры и оставляет магазин пустым
+const HIT_FLASH: &str = "VASU+ Hit Flash";
+// разметка магазина в HUD++ отстала от игры: без этих файлов магазин берётся из самой игры
+const SHOP_FILES: [&str; 4] = [
+    "panorama/layout/citadel_hud_hero_shop.vxml_c",
+    "panorama/layout/citadel_shop_mod_view.vxml_c",
+    "panorama/styles/citadel_hud_hero_shop.vcss_c",
+    "panorama/styles/citadel_shop_mod_icon.vcss_c",
+];
 pub const EXTRAS: &[&str] = &["Better Builds", "Deadlock PLUS", "EMVASU outlines", "VASU+ Hit Flash", "Show Rank"];
 
 fn extras_file() -> String {
@@ -983,6 +992,9 @@ impl Engine {
                 }
             }
         }
+        for e in self.items_mut().iter_mut().filter(|e| mods::s(e, "name") == HIT_FLASH) {
+            e["enabled"] = false.into();
+        }
         self.state["seeded"] = json!(seeded);
         self.save();
     }
@@ -1116,7 +1128,7 @@ impl Engine {
             let vin = st(sel, "vin") != "off" && !(b(sel, "vin.zoom.std") && st(sel, "vin.scope") == "std");
             let fov = if b(sel, "fov.auto") { 1.75 } else { f(sel, "fov").max(1.75) };
             let zoom = if b(sel, "vin.zoom.std") { 3.5 } else { f(sel, "vin.zoom") };
-            let key = format!("hud35|{orb:?}|{stat:?}|{hidden:?}|{mmclean}|{vin}|{fov}|{zoom}|{cols:?}|{game_stamp:?}|{ru}|{mode}|{size}|{still}|{}|{crc}|{theme}|{voice}|{:?}|{lead}|{:?}|{}", hudfile.unwrap_or("None"), if voice { trig.clone() } else { vec![] }, want,
+            let key = format!("hud36|{orb:?}|{stat:?}|{hidden:?}|{mmclean}|{vin}|{fov}|{zoom}|{cols:?}|{game_stamp:?}|{ru}|{mode}|{size}|{still}|{}|{crc}|{theme}|{voice}|{:?}|{lead}|{:?}|{}", hudfile.unwrap_or("None"), if voice { trig.clone() } else { vec![] }, want,
                               self.libsig(&["theme_pink.vpk", "voice_hud.vpk"]));
             let lib = lib.clone();
             let trig = trig.clone();
@@ -1138,6 +1150,9 @@ impl Engine {
                     let d = v.get(k).ok_or("нет скрипта озвучки")?.clone();
                     v.insert(k.into(), voice_script(&d, lead)?);
                     files.extend(v);
+                }
+                for k in SHOP_FILES {
+                    files.remove(k);
                 }
                 let k = "panorama/styles/hudpp_menu.vcss_c";
                 if let Some(d) = files.get(k) {
@@ -1279,7 +1294,7 @@ impl Engine {
         let af = self.autofix();
         let its = self.items();
         for e in mods::Store::order(its) {
-            if !self.store().effective(its, e, af) {
+            if mods::s(e, "name") == HIT_FLASH || !self.store().effective(its, e, af) {
                 continue; // весь мод перекрыт более сильным: ставить нечего
             }
             let e = e.clone();
@@ -1458,7 +1473,21 @@ impl Engine {
 
     /// Есть поставленный пак, который уронит обновившуюся игру.
     pub fn outdated_layouts(&self) -> bool {
-        self.owned().keys().any(|s| self.fix_layouts(&self.slot_path(s.parse().unwrap_or(0)), false).is_ok_and(|r| r != (0, 0)))
+        self.broken_shop() || self.owned().keys().any(|s| self.fix_layouts(&self.slot_path(s.parse().unwrap_or(0)), false).is_ok_and(|r| r != (0, 0)))
+    }
+
+    /// Прежняя версия поставила то, что оставляет магазин пустым: Hit Flash или старую разметку в HUD++.
+    fn broken_shop(&self) -> bool {
+        let owned = self.owned();
+        let flash = self.items().iter().filter(|e| mods::s(e, "name") == HIT_FLASH).any(|e| {
+            let mark = format!("cus|{}|", mods::s(e, "id"));
+            owned.values().any(|r| r["key"].as_str().is_some_and(|k| k.starts_with(&mark)))
+        });
+        flash || owned.keys().any(|s| {
+            vpk::names(&self.slot_path(s.parse().unwrap_or(0))).is_ok_and(|n| {
+                n.iter().any(|p| p == "panorama/scripts/hudpp_settings.vjs_c") && n.iter().any(|p| p == SHOP_FILES[0])
+            })
+        })
     }
 
     /// Кнопка «Проверить»: слетело всё или gameinfo.gi расходится с тем, что применяли.
@@ -3036,6 +3065,22 @@ mod t {
         assert!(!e.wiped());
         fs::remove_file(e.slot_path(1)).unwrap();
         assert!(e.wiped(), "пропал пак");
+        fs::remove_dir_all(&d).unwrap();
+    }
+    #[test]
+    fn broken_shop() {
+        let d = std::env::temp_dir().join(format!("vasu-shop-{}", std::process::id()));
+        fs::create_dir_all(&d).unwrap();
+        let d = slash(&d);
+        let mut e = Engine { state: json!({}), pack: Value::Null, game: None, steam: None, citadel: d.clone(), addons: d.clone(), gi: format!("{d}/gameinfo.gi"), store_dir: d.clone() };
+        e.state["owned"] = json!({"1": {}});
+        let mut files = vpk::Files::new();
+        files.insert("panorama/scripts/hudpp_settings.vjs_c".into(), b"x".to_vec());
+        vpk::write(&e.slot_path(1), &files).unwrap();
+        assert!(!e.broken_shop(), "HUD++ без файлов магазина");
+        files.insert(SHOP_FILES[0].into(), b"x".to_vec());
+        vpk::write(&e.slot_path(1), &files).unwrap();
+        assert!(e.broken_shop(), "HUD++ со старым магазином");
         fs::remove_dir_all(&d).unwrap();
     }
     /// пересборка на настоящем файле без записи в игру: VASU_APP, MYLOCK_DATA, VASU_TEST_GAME, VASU_TEST_OUT
