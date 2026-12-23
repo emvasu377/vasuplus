@@ -1135,8 +1135,8 @@ fn voice_all_on(sel: &mut engine::Sel) {
 
 /// Коротко о версии для окна после обновления (русский, английский). При выходе новой версии заменить.
 const NEWS: (&str, &str) = (
-    "• Исправлен пустой магазин после обновления Deadlock.\n• «Белая вспышка врага» (VASU+ Hit Flash) временно выключена: из-за неё магазин не открывался.\n• Магазин теперь берётся из игры, а не из HUD++.\n• Если магазин всё ещё пуст, закройте игру и нажмите «Проверить».",
-    "• Fixed the empty shop after the Deadlock update.\n• The white enemy flash (VASU+ Hit Flash) is turned off for now: it broke the shop.\n• The shop now comes from the game, not from HUD++.\n• If the shop is still empty, close the game and press \"Check\".",
+    "• Исправлено: быстрая покупка наезжала на праздничные слоты.\n• Чтобы исправление попало в игру, закройте игру и нажмите «Применить».",
+    "• Fixed: quick buy overlapped the holiday item slots.\n• To get the fix in game, close the game and press \"Apply\".",
 );
 
 pub fn dlg_open() -> bool {
