@@ -1862,6 +1862,7 @@ pub fn sync_addons(m: &mut Main, loud: bool, check_all: bool) {
         }
         return;
     }
+    let before: HashSet<String> = m.eng.items().iter().map(|e| mods::s(e, "id").to_string()).collect();
     let n = adopt_foreign(m);
     if loud {
         // после переноса сразу показываем, что получилось
@@ -1871,6 +1872,18 @@ pub fn sync_addons(m: &mut Main, loud: bool, check_all: bool) {
     // оригиналы уехали в резервные — моды сразу кладём обратно уже под приложением
     if n > 0 {
         m.apply_mods();
+    }
+    // свой HUD-мод поверх HUD++ смешивается с ним (белые пятна на карте): спрашиваем, что оставить
+    if m.s("hud") != "off" && !crate::app::dlg_open() {
+        let store = m.eng.store();
+        let huds: Vec<String> = m.eng.items().iter()
+            .filter(|e| !before.contains(mods::s(e, "id")) && mods::enabled(e) && is_hud(&store.paths(e)))
+            .map(|e| mods::s(e, "id").to_string())
+            .collect();
+        if !huds.is_empty() {
+            crate::app::ask("Два HUD сразу", "Вы перенесли свой HUD-мод, а в VASU+ выбран HUD++. Вместе они смешиваются: на карте бывают белые пятна, интерфейс ломается. Что оставить?", crate::app::Act::ImportHud(huds));
+            return;
+        }
     }
     let auto = m.eng.autofix();
     // окно с ошибкой переноса не затираем
@@ -1903,6 +1916,11 @@ pub fn sync_addons(m: &mut Main, loud: bool, check_all: bool) {
         crate::app::ask("Нужен фикс", &format!("{head}\n\nМоды мешают друг другу:\n{}\n\nИсправить сейчас?", lines.join("\n")), crate::app::Act::FixConflicts);
     }
 }
+/// Мод меняет сам интерфейс (макеты, стили, скрипты), а не только картинки и значки.
+fn is_hud(paths: &[String]) -> bool {
+    paths.iter().any(|p| ["panorama/layout/", "panorama/styles/", "panorama/scripts/"].iter().any(|d| p.starts_with(d)))
+}
+
 /// Номер мода на GameBanana из имени перенесённого мода: «562166_pak20» или «… (GameBanana 562166)».
 fn dmm_page(name: &str) -> Option<String> {
     let id = match name.rsplit_once(" (GameBanana ") {
@@ -1951,6 +1969,12 @@ fn clearing_search_restores_list() {
     d.adult = true;
     d.q.clear();
     assert!(!d.home_back());
+}
+
+#[test]
+fn hud_mods() {
+    assert!(is_hud(&["panorama/styles/hud_minimap.vcss_c".into()]));
+    assert!(!is_hud(&["panorama/images/icon.vtex_c".into(), "sounds/a.vsnd_c".into()]));
 }
 
 #[test]

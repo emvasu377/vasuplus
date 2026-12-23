@@ -618,8 +618,16 @@ jcStani: лёгкие полоски без скриптов, синие у со
             for (k, _, title, desc, _) in catalog::HUD_FEATS.iter().filter(|f| ["xh", "xflash", "xnolines", "xglow"].contains(&f.0)) {
                 m.tile(ui, Card::new(title, desc), &format!("hud.{k}"));
             }
-            m.tile(ui, Card::new("Белая вспышка врага при попадании", "Временно выключена: после обновления Deadlock она оставляет магазин пустым."), "mod.hitflash");
+            m.tile(ui, Card::new("Вспышка врага при попадании", "Модель врага вспыхивает цветом от пуль, хедшотов и спирита. Даёт встроенный мод VASU+ Hit Flash; в игру попадает после «Применить»."), "mod.hitflash");
         });
+        if m.b("mod.hitflash") {
+            m.card(ui, Card::new("Цвет вспышки", "Первый квадратик: белая."), None, |m, ui, r| if r {
+                let own = m.s("col.flash");
+                if let Some(c) = swatches(ui, &own, "#ffffff") {
+                    m.set("col.flash", c);
+                }
+            });
+        }
     });
     wrap(ui, catalog::HUD_NOTE, 12.0, MUT);
 }

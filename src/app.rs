@@ -519,9 +519,6 @@ impl Main {
     }
 
     pub fn set_hitflash(&mut self, on: bool) {
-        if on {
-            return msg_info("Белая вспышка временно выключена: после обновления Deadlock она оставляет магазин пустым. Вернём в одной из следующих версий.");
-        }
         for e in self.eng.items_mut().iter_mut().filter(|e| crate::mods::s(e, "name") == "VASU+ Hit Flash") {
             e["enabled"] = on.into();
         }
@@ -1116,6 +1113,8 @@ pub enum Act {
     Bench,
     Mode(&'static str),
     FixConflicts,
+    /// перенесённые HUD-моды пересекаются с HUD++: номера этих модов
+    ImportHud(Vec<String>),
 }
 /// Окно внутри приложения: (заголовок, текст, действие; None — просто «Понятно»).
 static DLG: std::sync::Mutex<Option<(String, String, Option<Act>)>> = std::sync::Mutex::new(None);
@@ -1135,8 +1134,8 @@ fn voice_all_on(sel: &mut engine::Sel) {
 
 /// Коротко о версии для окна после обновления (русский, английский). При выходе новой версии заменить.
 const NEWS: (&str, &str) = (
-    "• Исправлено: быстрая покупка наезжала на праздничные слоты.\n• Чтобы исправление попало в игру, закройте игру и нажмите «Применить».",
-    "• Fixed: quick buy overlapped the holiday item slots.\n• To get the fix in game, close the game and press \"Apply\".",
+    "• Вернулась вспышка врага при попадании, цвет на выбор. Магазин при этом работает.\n• Если переносите свой HUD-мод, а выбран HUD++, VASU+ спросит, какой оставить.\n• Для вспышки включите её в «Оптимизации», закройте игру и нажмите «Применить».",
+    "• Enemy hit flash is back, in a color of your choice. The shop keeps working.\n• If you import your own HUD mod while HUD++ is selected, VASU+ asks which one to keep.\n• For the flash, turn it on in \"Optimization\", close the game and press \"Apply\".",
 );
 
 pub fn dlg_open() -> bool {
@@ -1174,7 +1173,16 @@ impl Main {
                 ui.add_space(18.0);
                 // horizontal: без него ряд кнопок забирает всю высоту прошлого, более длинного окна
                 ui.horizontal(|ui| ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    if let Some(a) = act {
+                    if let Some(a @ Act::ImportHud(_)) = act.clone() {
+                        if pill_btn(ui, "HUD из VASU+", CARD2, TXT, 15.0, Vec2::new(18.0, 7.0)).clicked() {
+                            run = Some(a);
+                        }
+                        ui.add_space(6.0);
+                        if pill_btn(ui, "Мой HUD-мод", ACC, ONACC, 15.0, Vec2::new(18.0, 7.0)).clicked() {
+                            self.set("hud", "off");
+                            close = true;
+                        }
+                    } else if let Some(a) = act {
                         if pill_btn(ui, "Отмена", CARD2, TXT, 15.0, Vec2::new(18.0, 7.0)).clicked() {
                             close = true;
                         }
@@ -1197,6 +1205,12 @@ impl Main {
             Some(Act::Mode(m)) => self.set("hud.mode", m),
             Some(Act::FixConflicts) => {
                 self.eng.state["autofix"] = true.into();
+                self.apply_mods();
+            }
+            Some(Act::ImportHud(ids)) => {
+                for e in self.eng.items_mut().iter_mut().filter(|e| ids.iter().any(|i| i == crate::mods::s(e, "id"))) {
+                    e["enabled"] = false.into();
+                }
                 self.apply_mods();
             }
             None => {}

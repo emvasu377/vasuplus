@@ -31,6 +31,20 @@ fn is_script(k: &str) -> bool {
 }
 
 /// Один блок LZ4 до конца входа или до первой неверной ссылки.
+/// Блок LZ4 из одних литералов: сжатия нет, но игра читает его как обычный сжатый.
+pub fn lz4_store(src: &[u8]) -> Vec<u8> {
+    let mut out = vec![(src.len().min(15) as u8) << 4];
+    if let Some(mut n) = src.len().checked_sub(15) {
+        while n >= 255 {
+            out.push(255);
+            n -= 255;
+        }
+        out.push(n as u8);
+    }
+    out.extend_from_slice(src);
+    out
+}
+
 pub fn lz4(src: &[u8]) -> Vec<u8> {
     let (mut out, mut p) = (Vec::new(), 0);
     let len = |p: &mut usize, mut n: usize| -> Option<usize> {
@@ -237,6 +251,10 @@ mod t {
         assert!(!looks_like_text("HeroBuildList") && !looks_like_text("#token") && !looks_like_text("a b"));
         // 3 литерала «abc», затем повтор 6 байт на 3 назад
         assert_eq!(lz4(&[0x32, b'a', b'b', b'c', 3, 0]), b"abcabcabc");
+        for n in [0, 14, 15, 269, 270, 70_000] {
+            let data: Vec<u8> = (0..n).map(|i| i as u8).collect();
+            assert_eq!(lz4(&lz4_store(&data)), data, "{n}");
+        }
         assert!(known().0.contains_key("Video Presets") && !known().1.is_empty());
         let layout = ["Row".to_string(), "UIShowTextTooltipStyled( 'Blood on hits.', SettingsMenuTooltip )".to_string()];
         let t = tips(&layout, &known().0);

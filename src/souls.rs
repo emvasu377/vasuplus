@@ -1,5 +1,6 @@
 //! Цвет летящих душ: эффекты берутся из самой игры, бирюзовые цвета в них переписываются на выбранный.
 //! Параметры эффекта лежат в блоке DATA деревом KV3 (версии 4 и 5); меняются только числа цветов.
+//! Тем же разбором собирается VASU+ Hit Flash из файла данных игры.
 use crate::{vpk, vres};
 
 const V4: [u8; 4] = [4, 0x33, 0x56, 0x4B];
@@ -20,7 +21,14 @@ struct Rd<'a> {
     // позиции байтов, 2-, 4- и 8-байтных чисел для обеих дорожек
     lane: [[At; 4]; 2],
     colors: Vec<[At; 3]>,
+    path: String,
+    // числа и флаги вспышки и обводки по их пути в дереве
+    leaves: Leaves,
+    last_kind: At,
 }
+
+/// (тип, где значение, где байт типа)
+type Leaves = std::collections::HashMap<String, (u8, At, At)>;
 
 impl Rd<'_> {
     fn take(&mut self, lane: usize, size: usize) -> At {
@@ -41,6 +49,7 @@ impl Rd<'_> {
     }
     fn kind(&mut self) -> Option<u8> {
         let [mut t] = self.get::<1>(self.types)?;
+        self.last_kind = self.types;
         self.types.1 += 1;
         // старший бит: дальше байт флагов
         if t & 0x80 != 0 {
@@ -53,6 +62,10 @@ impl Rd<'_> {
     /// Возвращает позицию значения, если это целое int32: цвета лежат именно так.
     fn value(&mut self, t: u8, lane: usize, depth: u8, name: &str) -> Option<Option<At>> {
         let depth = depth.checked_sub(1)?;
+        if !matches!(t, 8..=10 | 24 | 25) && (self.path.contains("m_mapDamageFlash") || self.path.starts_with(".m_OutlineColor")) {
+            let i = match t { 2 | 23 => 0, 19 | 20 => 1, 6 | 11 | 12 | 21 | 22 => 2, _ => 3 };
+            self.leaves.insert(self.path.clone(), (t, self.lane[lane][i], self.last_kind));
+        }
         match t {
             1 | 13..=18 => {}
             2 | 23 => {
@@ -82,9 +95,12 @@ impl Rd<'_> {
                 };
                 let from = if t == 25 { AUX } else { lane };
                 let mut ints = Vec::new();
-                for _ in 0..n {
+                let len = self.path.len();
+                for i in 0..n {
                     let t = match sub { Some(t) => t, None => self.kind()? };
+                    self.path.push_str(&format!("[{i}]"));
                     ints.extend(self.value(t, from, depth, "")?);
+                    self.path.truncate(len);
                 }
                 let name = name.to_ascii_lowercase();
                 if (name.contains("color") || name.contains("tint")) && !name.contains("hsv") && (n == 3 || n == 4) && ints.len() >= 3 {
@@ -104,7 +120,11 @@ impl Rd<'_> {
                     let t = self.kind()?;
                     let id = self.int(MAIN)?;
                     let name = usize::try_from(id).ok().and_then(|i| self.strs.get(i).cloned()).unwrap_or_default();
+                    let len = self.path.len();
+                    self.path.push('.');
+                    self.path.push_str(&name);
                     self.value(t, lane, depth, &name)?;
+                    self.path.truncate(len);
                 }
             }
             _ => return None,
@@ -117,8 +137,14 @@ fn align(p: usize, a: usize) -> usize {
     p.div_ceil(a) * a
 }
 
-/// Переписывает цвета в блоке DATA; пишет его без сжатия. None — формат незнаком.
-fn recolor(k: &[u8], map: &dyn Fn([u8; 3]) -> Option<[u8; 3]>) -> Option<(Vec<u8>, usize)> {
+struct Tree {
+    buf: Vec<Vec<u8>>,
+    colors: Vec<[At; 3]>,
+    leaves: Leaves,
+}
+
+/// Разбирает блок DATA. None — формат незнаком.
+fn parse(k: &[u8]) -> Option<Tree> {
     let h = |p: usize| k.get(p..p + 4).map(|b| u32::from_le_bytes(b.try_into().unwrap()) as usize);
     let v5 = match k.get(..4)? { m if m == V5 => true, m if m == V4 => false, _ => return None };
     let packed = h(20)?;
@@ -169,20 +195,24 @@ fn recolor(k: &[u8], map: &dyn Fn([u8; 3]) -> Option<[u8; 3]>) -> Option<(Vec<u8
         let (main, types) = lanes(1, h(108)? * 4, h(88)?, h(92)?, h(96)?, h(100)?);
         let mut aux = aux;
         aux[2].1 += 4;
-        Rd { buf: &buf, strs, types: (1, types), lens: (1, 0), lane: [main, aux], colors: vec![] }
+        Rd { buf: &buf, strs, types: (1, types), lens: (1, 0), lane: [main, aux], colors: vec![], path: String::new(), leaves: Leaves::new(), last_kind: (0, 0) }
     } else {
         let (mut main, end) = lanes(0, 0, h(28)?, h(64)?, h(32)?, h(36)?);
         let n = i32::from_le_bytes(buf[0].get(main[2].1..main[2].1 + 4)?.try_into().ok()?) as usize;
         main[2].1 += 4;
         let (strs, used) = cstrings(buf[0].get(end..)?, n)?;
-        Rd { buf: &buf, strs, types: (0, end + used), lens: (usize::MAX, 0), lane: [main, main], colors: vec![] }
+        Rd { buf: &buf, strs, types: (0, end + used), lens: (usize::MAX, 0), lane: [main, main], colors: vec![], path: String::new(), leaves: Leaves::new(), last_kind: (0, 0) }
     };
     let t = r.kind()?;
     r.value(t, MAIN, 64, "")?;
-    let found = std::mem::take(&mut r.colors);
+    let (colors, leaves) = (std::mem::take(&mut r.colors), std::mem::take(&mut r.leaves));
     drop(r);
+    Some(Tree { buf, colors, leaves })
+}
 
-    let mut buf = buf;
+/// Переписывает цвета в блоке DATA.
+fn recolor(k: &[u8], map: &dyn Fn([u8; 3]) -> Option<[u8; 3]>) -> Option<(Vec<u8>, usize)> {
+    let Tree { mut buf, colors: found, .. } = parse(k)?;
     let mut changed = 0;
     for c in found {
         let mut old = [0u8; 3];
@@ -195,22 +225,144 @@ fn recolor(k: &[u8], map: &dyn Fn([u8; 3]) -> Option<[u8; 3]>) -> Option<(Vec<u8
         }
         changed += 1;
     }
+    Some((store(k, buf)?, changed))
+}
 
+/// Блок DATA из изменённых буферов, в LZ4, как у самой игры: несжатый она молча не берёт.
+fn store(k: &[u8], buf: Vec<Vec<u8>>) -> Option<Vec<u8>> {
+    let v5 = k.get(..4)? == V5;
     let head = if v5 { 120 } else { 72 };
     let mut out = k.get(..head)?.to_vec();
+    let packed: Vec<Vec<u8>> = buf.iter().map(|b| crate::ru::lz4_store(b)).collect();
+    let old = |p: usize| Some(u32::from_le_bytes(k.get(p..p + 4)?.try_into().ok()?) as usize);
+    let (total, second, eights) = (old(48)?, old(80)?, old(100)?);
     let mut put = |p: usize, v: usize| out[p..p + 4].copy_from_slice(&(v as u32).to_le_bytes());
-    // без сжатия: способ, словарь и размер кадра нулевые
-    put(20, 0);
-    put(24, 0);
-    put(52, buf.iter().map(Vec::len).sum());
+    // способ LZ4, словаря нет, кадр 16 КБ
+    put(20, 1);
+    put(24, 16384 << 16);
+    put(52, packed.iter().map(Vec::len).sum());
     if v5 {
-        put(76, 0);
-        put(84, 0);
+        // Tree::set мог добавить 8-байтные числа во второй буфер
+        let grown = buf[1].len() - second;
+        put(48, total + grown);
+        put(80, buf[1].len());
+        put(100, eights + grown / 8);
+        put(76, packed[0].len());
+        put(84, packed[1].len());
     }
-    for b in buf {
+    for b in packed {
         out.extend(b);
     }
-    Some((out, changed))
+    Some(out)
+}
+
+impl Tree {
+    fn num(&self, path: &str) -> Option<f64> {
+        let &(t, (b, p), _) = self.leaves.get(path)?;
+        let raw = |n: usize| self.buf.get(b)?.get(p..p + n);
+        Some(match t {
+            5 => f64::from_le_bytes(raw(8)?.try_into().ok()?),
+            11 => f64::from(i32::from_le_bytes(raw(4)?.try_into().ok()?)),
+            15 | 17 => 0.0,
+            16 | 18 => 1.0,
+            _ => return None,
+        })
+    }
+
+    /// Меняет значение. 0, 1 и флаги хранятся самим байтом типа: там меняется он; другое число
+    /// на месте 0 или 1 вставляется в дорожку 8-байтных (только версия 5, это учтёт store).
+    fn set(&mut self, path: &str, v: f64) {
+        let Some(&(t, (b, p), (kb, kp))) = self.leaves.get(path) else { return };
+        let kind = match t {
+            5 => return self.buf[b][p..p + 8].copy_from_slice(&v.to_le_bytes()),
+            11 => return self.buf[b][p..p + 4].copy_from_slice(&(v as i32).to_le_bytes()),
+            13 | 14 => if v == 0.0 { 14 } else { 13 },
+            17 | 18 if v == 0.0 => 17,
+            17 | 18 if v == 1.0 => 18,
+            17 | 18 => {
+                self.buf[b].splice(p..p, v.to_le_bytes());
+                // сдвигаем всё, что дальше; на том же месте дорожки — только то, что читается позже
+                for l in self.leaves.values_mut() {
+                    let later = l.2 .1 > kp;
+                    if l.1 .0 == b && (l.1 .1 > p || l.1 .1 == p && later) {
+                        l.1 .1 += 8;
+                    }
+                    if l.2 .0 == b && l.2 .1 >= p {
+                        l.2 .1 += 8;
+                    }
+                }
+                let at = (kb, if kb == b { kp + 8 } else { kp });
+                self.buf[at.0][at.1] = (self.buf[at.0][at.1] & 0xC0) | 5;
+                self.leaves.insert(path.to_string(), (5, (b, p), at));
+                return;
+            }
+            _ => return,
+        };
+        let byte = &mut self.buf[kb][kp];
+        *byte = (*byte & 0xC0) | kind;
+    }
+}
+
+const OUTLINES: [(&str, [u8; 3]); 6] = [
+    ("EnemyHero", [255, 170, 0]), ("Enemy", [255, 200, 0]), ("Friend", [91, 206, 250]),
+    ("Neutral", [180, 180, 180]), ("Team1", [255, 215, 100]), ("Team2", [255, 185, 0]),
+];
+
+/// Вспышка урона становится одноцветной и ровной: 0.2 с, без шипов, прозрачность падает до нуля.
+fn recolor_flash(d: &mut Tree, color: [u8; 3]) -> Option<()> {
+    for (name, rgb) in OUTLINES {
+        for (i, c) in rgb.into_iter().enumerate() {
+            d.set(&format!(".m_OutlineColor{name}[{i}]"), c.into());
+        }
+    }
+    for kind in ["BulletDamage", "CritDamage", "TechDamage"] {
+        let base = format!(".m_mapDamageFlash.EFlashType_{kind}");
+        d.num(&format!("{base}.m_ColorGradient.m_Stops[0].m_Color[0]"))?;
+        d.set(&format!("{base}.m_flDuration"), 0.2);
+        // игра ставит здесь 0, и вспышка гаснет совсем
+        d.set(&format!("{base}.m_flBrightnessInLightSensitivityMode"), 1.7);
+        for flag in ["m_bFlashHit", "m_bFlashHitAnimateRadius", "m_bFlashHitSpikes"] {
+            d.set(&format!("{base}.{flag}"), 0.0);
+        }
+        for i in 0.. {
+            let stop = format!("{base}.m_ColorGradient.m_Stops[{i}]");
+            let Some(pos) = d.num(&format!("{stop}.m_flPosition")) else { break };
+            for (c, v) in color.into_iter().enumerate() {
+                d.set(&format!("{stop}.m_Color[{c}]"), v.into());
+            }
+            d.set(&format!("{stop}.m_Color[3]"), (255.0 * (1.0 - pos)).round());
+        }
+        for (curve, top) in [("m_AlphaAnimationCurve", 1.0), ("m_RadiusScaleAnimationCurve", 0.5)] {
+            for i in 0.. {
+                let point = format!("{base}.{curve}.m_spline[{i}]");
+                let Some(x) = d.num(&format!("{point}.x")) else { break };
+                d.set(&format!("{point}.y"), top * (1.0 - x));
+                d.set(&format!("{point}.m_flSlopeIncoming"), -top);
+                d.set(&format!("{point}.m_flSlopeOutgoing"), -top);
+            }
+        }
+        d.set(&format!("{base}.m_RadiusScaleAnimationCurve.m_vDomainMaxs[1]"), 0.5);
+    }
+    Some(())
+}
+
+const DATA_FILE: &str = "scripts/generic_data.vdata_c";
+
+/// Пак VASU+ Hit Flash из файла данных установленной игры: баланс и предметы остаются игровыми.
+pub fn hit_flash(game_pak: &str, color: [u8; 3]) -> Result<vpk::Files, String> {
+    let mut files = vpk::read_game(game_pak, &[DATA_FILE])?;
+    let data = files.get(DATA_FILE).ok_or("в игре нет файла данных для вспышки")?;
+    let mut blocks = vres::blocks(data);
+    let new = blocks.iter_mut().find(|(k, _)| k == "DATA").and_then(|d| {
+        let mut tree = parse(&d.1)?;
+        recolor_flash(&mut tree, color)?;
+        d.1 = store(&d.1, tree.buf)?;
+        Some(())
+    });
+    new.ok_or("вспышка урона в игре изменилась: Hit Flash не поставить")?;
+    let out = vres::container(data, &blocks);
+    files.insert(DATA_FILE.into(), out);
+    Ok(files)
 }
 
 fn hsv(c: [u8; 3]) -> (f32, f32, f32) {
@@ -283,6 +435,32 @@ mod t {
         assert_eq!(shade([45, 236, 159], [255, 0, 0]).map(|c| (c[0], c[1] < 60)), Some((236, true)));
         assert_eq!(shade([255, 158, 93], [255, 0, 0]), None, "вражеский оранжевый не трогаем");
         assert_eq!(shade([0, 0, 0], [255, 0, 0]), None);
+    }
+
+    /// VASU_TEST_GAME=.../citadel/pak01_dir.vpk cargo test -- --ignored flash_pack
+    #[test]
+    #[ignore]
+    fn flash_pack() {
+        let game = std::env::var("VASU_TEST_GAME").unwrap();
+        let tree = |files: &vpk::Files| parse(&vres::blocks(&files[DATA_FILE]).into_iter().find(|(k, _)| k == "DATA").unwrap().1).unwrap();
+        let old = tree(&vpk::read_game(&game, &[DATA_FILE]).unwrap());
+        let files = hit_flash(&game, [255, 40, 200]).unwrap();
+        let new = tree(&files);
+        assert_eq!(old.leaves.len(), new.leaves.len(), "структура та же");
+        // вставленные числа не сдвинули соседние
+        assert_eq!(new.num(".m_mapDamageFlash.EFlashType_CritDamage.m_flBrightness"), old.num(".m_mapDamageFlash.EFlashType_CritDamage.m_flBrightness"));
+        for kind in ["BulletDamage", "CritDamage", "TechDamage"] {
+            let base = format!(".m_mapDamageFlash.EFlashType_{kind}");
+            assert_eq!(new.num(&format!("{base}.m_flDuration")), Some(0.2), "{kind}");
+            assert_eq!(new.num(&format!("{base}.m_flBrightnessInLightSensitivityMode")), Some(1.7), "{kind}");
+            assert_eq!(new.num(&format!("{base}.m_ColorGradient.m_Stops[0].m_Color[1]")), Some(40.0), "{kind}");
+            assert!(new.num(&format!("{base}.m_bFlashHit")).is_none(), "флаг читается как bool");
+            assert!(new.leaves.get(&format!("{base}.m_bFlashHit")).is_none_or(|l| l.0 == 14), "{kind}");
+        }
+        assert_eq!(new.num(".m_OutlineColorEnemy[1]"), Some(200.0));
+        if let Ok(out) = std::env::var("VASU_TEST_OUT") {
+            vpk::write(&out, &files).unwrap();
+        }
     }
 
     /// на настоящей игре: VASU_TEST_GAME=.../citadel/pak01_dir.vpk cargo test -- --ignored soul_pack

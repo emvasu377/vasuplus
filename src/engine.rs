@@ -122,7 +122,6 @@ pub fn add_part(id: &str) -> R<()> {
 }
 
 /// Моды автора, которые отмечаются при первой установке (все вшиты в exe, имена из SEEDS).
-// временно выключен: его файл данных старше игры и оставляет магазин пустым
 const HIT_FLASH: &str = "VASU+ Hit Flash";
 // разметка магазина и быстрой покупки в HUD++ отстала от игры: без этих файлов они берутся из самой игры
 const SHOP_FILES: [&str; 5] = [
@@ -994,9 +993,6 @@ impl Engine {
                 }
             }
         }
-        for e in self.items_mut().iter_mut().filter(|e| mods::s(e, "name") == HIT_FLASH) {
-            e["enabled"] = false.into();
-        }
         self.state["seeded"] = json!(seeded);
         self.save();
     }
@@ -1296,7 +1292,7 @@ impl Engine {
         let af = self.autofix();
         let its = self.items();
         for e in mods::Store::order(its) {
-            if mods::s(e, "name") == HIT_FLASH || !self.store().effective(its, e, af) {
+            if !self.store().effective(its, e, af) {
                 continue; // весь мод перекрыт более сильным: ставить нечего
             }
             let e = e.clone();
@@ -1304,8 +1300,19 @@ impl Engine {
             let ru = !crate::i18n::en();
             let key = if ru { format!("{key}|ru5") } else { key };
             let own = hudfile.is_some();
-            let key = format!("{key}|sp2-{own}"); // чтобы «Применить» переписал уже стоящие паки
+            let mut key = format!("{key}|sp2-{own}"); // чтобы «Применить» переписал уже стоящие паки
+            // Hit Flash собирается из файла данных игры: после её обновления или смены цвета пересобирается
+            let flash = (name == HIT_FLASH).then(|| {
+                let color = Some(st(sel, "col.flash")).filter(|v| !v.is_empty()).map_or([255; 3], rgb);
+                (format!("{}/pak01_dir.vpk", self.citadel), color)
+            });
+            if let Some((_, color)) = &flash {
+                key = format!("{key}{}|{color:?}", self.game_stamp_flash());
+            }
             items.insert(sl, (key, Box::new(move |dst: &str| {
+                if let Some((game, color)) = &flash {
+                    return vpk::write(dst, &crate::souls::hit_flash(game, *color)?);
+                }
                 self.store().build(self.items(), &e, dst, af)?;
                 let mut files = vpk::read(dst)?;
                 let patched = settings_plus_patch(&mut files, own)?;
@@ -1478,12 +1485,18 @@ impl Engine {
         self.broken_shop() || self.owned().keys().any(|s| self.fix_layouts(&self.slot_path(s.parse().unwrap_or(0)), false).is_ok_and(|r| r != (0, 0)))
     }
 
-    /// Прежняя версия поставила то, что оставляет магазин пустым: Hit Flash или старую разметку в HUD++.
+    /// Метка в ключе пака Hit Flash: из какой сборки игры он собран.
+    fn game_stamp_flash(&self) -> String {
+        format!("|game3-{:?}", fs::metadata(format!("{}/pak01_dir.vpk", self.citadel)).and_then(|m| m.modified()).ok())
+    }
+
+    /// Стоит то, что оставляет магазин пустым: Hit Flash не от этой сборки игры или старая разметка в HUD++.
     fn broken_shop(&self) -> bool {
         let owned = self.owned();
+        let stamp = self.game_stamp_flash();
         let flash = self.items().iter().filter(|e| mods::s(e, "name") == HIT_FLASH).any(|e| {
             let mark = format!("cus|{}|", mods::s(e, "id"));
-            owned.values().any(|r| r["key"].as_str().is_some_and(|k| k.starts_with(&mark)))
+            owned.values().any(|r| r["key"].as_str().is_some_and(|k| k.starts_with(&mark) && !k.contains(&stamp)))
         });
         flash || owned.keys().any(|s| {
             vpk::names(&self.slot_path(s.parse().unwrap_or(0))).is_ok_and(|n| {
@@ -3083,6 +3096,13 @@ mod t {
         files.insert(SHOP_FILES[0].into(), b"x".to_vec());
         vpk::write(&e.slot_path(1), &files).unwrap();
         assert!(e.broken_shop(), "HUD++ со старым магазином");
+        files.remove(SHOP_FILES[0]);
+        vpk::write(&e.slot_path(1), &files).unwrap();
+        e.state["custom"] = json!([{"id": "f", "name": HIT_FLASH}]);
+        e.state["owned"] = json!({"1": {"key": "cus|f|old"}});
+        assert!(e.broken_shop(), "Hit Flash прежней версии");
+        e.state["owned"] = json!({"1": {"key": format!("cus|f|x{}|[0, 0, 0]", e.game_stamp_flash())}});
+        assert!(!e.broken_shop(), "Hit Flash от этой игры");
         fs::remove_dir_all(&d).unwrap();
     }
     /// пересборка на настоящем файле без записи в игру: VASU_APP, MYLOCK_DATA, VASU_TEST_GAME, VASU_TEST_OUT
