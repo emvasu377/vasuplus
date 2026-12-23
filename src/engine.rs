@@ -124,12 +124,14 @@ pub fn add_part(id: &str) -> R<()> {
 /// Моды автора, которые отмечаются при первой установке (все вшиты в exe, имена из SEEDS).
 // временно выключен: его файл данных старше игры и оставляет магазин пустым
 const HIT_FLASH: &str = "VASU+ Hit Flash";
-// разметка магазина в HUD++ отстала от игры: без этих файлов магазин берётся из самой игры
-const SHOP_FILES: [&str; 4] = [
+// разметка магазина и быстрой покупки в HUD++ отстала от игры: без этих файлов они берутся из самой игры
+const SHOP_FILES: [&str; 5] = [
     "panorama/layout/citadel_hud_hero_shop.vxml_c",
     "panorama/layout/citadel_shop_mod_view.vxml_c",
     "panorama/styles/citadel_hud_hero_shop.vcss_c",
     "panorama/styles/citadel_shop_mod_icon.vcss_c",
+    // старые отступы: быстрая покупка наезжала на праздничные слоты
+    "panorama/styles/hud_quickbuy.vcss_c",
 ];
 pub const EXTRAS: &[&str] = &["Better Builds", "Deadlock PLUS", "EMVASU outlines", "VASU+ Hit Flash", "Show Rank"];
 
@@ -1128,7 +1130,7 @@ impl Engine {
             let vin = st(sel, "vin") != "off" && !(b(sel, "vin.zoom.std") && st(sel, "vin.scope") == "std");
             let fov = if b(sel, "fov.auto") { 1.75 } else { f(sel, "fov").max(1.75) };
             let zoom = if b(sel, "vin.zoom.std") { 3.5 } else { f(sel, "vin.zoom") };
-            let key = format!("hud36|{orb:?}|{stat:?}|{hidden:?}|{mmclean}|{vin}|{fov}|{zoom}|{cols:?}|{game_stamp:?}|{ru}|{mode}|{size}|{still}|{}|{crc}|{theme}|{voice}|{:?}|{lead}|{:?}|{}", hudfile.unwrap_or("None"), if voice { trig.clone() } else { vec![] }, want,
+            let key = format!("hud37|{orb:?}|{stat:?}|{hidden:?}|{mmclean}|{vin}|{fov}|{zoom}|{cols:?}|{game_stamp:?}|{ru}|{mode}|{size}|{still}|{}|{crc}|{theme}|{voice}|{:?}|{lead}|{:?}|{}", hudfile.unwrap_or("None"), if voice { trig.clone() } else { vec![] }, want,
                               self.libsig(&["theme_pink.vpk", "voice_hud.vpk"]));
             let lib = lib.clone();
             let trig = trig.clone();
