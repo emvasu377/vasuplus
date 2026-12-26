@@ -1,4 +1,4 @@
-//! Вкладки «Оптимизация», «Мои моды», «Графика» и «Урон».
+//! Вкладки «Оптимизация», «Удобства», «Мои моды» и «Графика», поиск по настройкам.
 use crate::app::{Main, Msg};
 use crate::engine::{self, arr, vs};
 use crate::ui::*;
@@ -70,6 +70,9 @@ impl Main {
     }
     /// Компактная плитка: название и тумблер, одно предложение, состояние. Полный текст в подсказке.
     fn tile(&mut self, ui: &mut Ui, c: Card, key: &str) {
+        if !found(ui, &[c.title, c.text]) {
+            return;
+        }
         let full = ui.data(|d| d.get_temp::<f32>(egui::Id::new("vasu_tilew"))).unwrap_or(ui.available_width());
         let cols = (((full + 8.0) / 300.0) as usize).max(1);
         let w = (((full - 8.0 * (cols - 1) as f32) / cols as f32).floor() - 1.0).max(200.0);
@@ -222,6 +225,19 @@ impl Main {
 
 /// Сворачиваемая группа пунктов: заголовок-кнопка в рамке, видно, что на неё можно нажать.
 fn group(ui: &mut Ui, title: &str, sub: &str, open: bool, f: impl FnOnce(&mut Ui)) {
+    // в поиске групп нет, только подходящие пункты; подошло название группы: видна вся группа
+    let q = query(ui);
+    if !q.is_empty() {
+        if found(ui, &[title]) {
+            heading(ui, title, sub);
+            set_query(ui, "");
+            f(ui);
+            set_query(ui, &q);
+        } else {
+            f(ui);
+        }
+        return;
+    }
     ui.add_space(6.0);
     let id = egui::Id::new(("vasu_group", title));
     let mut on = ui.data_mut(|d| *d.get_persisted_mut_or(id, open));
@@ -268,6 +284,9 @@ fn fold(ui: &mut Ui, id: &str, label: &str, f: impl FnOnce(&mut Ui)) {
 /// Картинка из lib, подогнанная по ширине, с кнопкой «Открыть».
 /// Крупный заголовок раздела в цветной рамке.
 fn section_banner(ui: &mut Ui, title: &str, text: &str, fill: Color32, edge: Color32) {
+    if !query(ui).is_empty() {
+        return;
+    }
     ui.add_space(18.0);
     egui::Frame::new().fill(fill).stroke(Stroke::new(1.5, edge)).corner_radius(CornerRadius::same(8)).inner_margin(egui::Margin::symmetric(16, 12)).show(ui, |ui| {
         ui.set_width(ui.available_width());
@@ -299,10 +318,18 @@ fn tiles(ui: &mut Ui, f: impl FnOnce(&mut Ui)) {
     ui.data_mut(|d| d.insert_temp(egui::Id::new("vasu_tilen"), 0usize));
     let tid = ui.next_auto_id();
     ui.data_mut(|d| d.insert_temp(egui::Id::new("vasu_tilesid"), tid));
+    // в поиске ряд без подходящих плиток не должен занимать место
+    let old = ui.spacing().clone();
+    if !query(ui).is_empty() {
+        ui.spacing_mut().interact_size.y = 0.0;
+        ui.spacing_mut().item_spacing.y = 0.0;
+    }
     ui.horizontal_wrapped(|ui| {
+        *ui.spacing_mut() = old.clone();
         ui.spacing_mut().item_spacing = Vec2::splat(8.0);
         f(ui);
     });
+    *ui.spacing_mut() = old;
 }
 
 /// Короткая фраза для плитки: первое предложение; если длинное, режется по запятой или тире, чтобы не обрывать слово. Полный текст в подсказке.
@@ -334,12 +361,12 @@ fn short_text() {
 pub fn tab_packs(m: &mut Main, ui: &mut Ui) {
     let p = m.eng.pack.clone();
     let (base, opt) = (arr(&p, "base"), arr(&p, "option"));
-    let (hud, gi) = (find(base, "hud"), find(base, "gameinfo"));
-    m.banner(ui, "Оптимизация", "Настройки из паков CompLock (deadlockconfig.com). Сначала всё, что даёт FPS, по группам; ниже удобства, которые почти не влияют на кадры. Наведите на плитку: там полное описание.");
-    if let Some(n) = m.eng.cfg_who() {
+    let gi = find(base, "gameinfo");
+    m.banner(ui, "Оптимизация", "Настройки из паков CompLock (deadlockconfig.com). Сначала всё, что даёт FPS, по группам. HUD, миникарта и угол обзора на вкладке «Удобства». Наведите на плитку: там полное описание.");
+    if let Some(n) = m.eng.cfg_who().filter(|_| query(ui).is_empty()) {
         wrap(ui, format!("Стоит чужой конфиг «{n}»: его параметры приложение не трогает. Свои настройки можно вернуть кнопкой «Вернуть моё» слева."), 13.0, ACCT);
     }
-    if btn(ui, "Обновить данные паков").clicked() {
+    if query(ui).is_empty() && btn(ui, "Обновить данные паков").clicked() {
         let (mut eng, tx, ctx) = (m.eng.clone(), m.tx.clone(), m.ctx.clone());
         std::thread::spawn(move || {
             let s = match eng.refresh_pack() {
@@ -350,13 +377,6 @@ pub fn tab_packs(m: &mut Main, ui: &mut Ui) {
             ctx.request_repaint();
         });
     }
-    let feats = |m: &mut Main, ui: &mut Ui, ks: &[&str]| {
-        tiles(ui, |ui| {
-            for (k, _, title, desc, _) in catalog::HUD_FEATS.iter().filter(|f| ks.contains(&f.0)) {
-                m.tile(ui, Card::new(title, desc), &format!("hud.{k}"));
-            }
-        });
-    };
     section_banner(ui, "Что даёт FPS", "Только то, что реально прибавляет кадры: проценты на плитках, среднее и 1% low. Сгруппировано: движок, частицы, свет, текстуры, физика, ткани.", hex(0x12281e), hex(0x3fbf7f));
     // --- движок ---
     group(ui, "Движок", "Меньше работы на кадр, картинка почти не меняется. Каждый пункт можно выключить отдельно.", true, |ui| {
@@ -410,7 +430,7 @@ pub fn tab_packs(m: &mut Main, ui: &mut Ui) {
             "Способности, предметы, взрывы и подбираемые предметы теряют свечение, вспышки, искры и дым; боссы только когда стоят или умирают. \
 На карте пропадают туман, пар, дым и блики фонарей, при движении нет пыли, а оставшиеся декорации рисуют вдвое меньше частиц. \
 Формы и предупреждающие кольца остаются. Ниже можно включить урезание отдельно для каждой группы.\nАвтор: HoppCX и jcStani")
-            .warn("Будет плохо видно 1-й спелл Paige и огненную дорожку Infernus.").badges(Main::gain_badges(&pp, ch.as_ref())), None, |m, ui, r| {
+            .badges(Main::gain_badges(&pp, ch.as_ref())), None, |m, ui, r| {
             if r {
                 let o: Vec<(&str, &str)> = popts.iter().map(|(a, b)| (a.as_str(), b.as_str())).collect();
                 m.seg_key(ui, "particles", &o);
@@ -420,8 +440,7 @@ pub fn tab_packs(m: &mut Main, ui: &mut Ui) {
         });
         tiles(ui, |ui| {
             for (gid, title, text, _) in catalog::PGROUPS {
-                let w = if *gid == "abil" { "Будет плохо видно 1-й спелл Paige и огненную дорожку Infernus." } else { "" };
-                m.tile(ui, Card::new(title, text).warn(w), &format!("part.{gid}"));
+                m.tile(ui, Card::new(title, text), &format!("part.{gid}"));
             }
         });
     });
@@ -500,11 +519,25 @@ pub fn tab_packs(m: &mut Main, ui: &mut Ui) {
         m.master_btns(ui, &keys);
         tiles(ui, |ui| {
             for (id, title, text) in catalog::FPS_GROUPS {
-                m.tile(ui, Card::new(title, text), &format!("fps.{id}"));
+                let w = if *id == "fx" { "Будет плохо видно 1-й спелл Paige и огненную дорожку Infernus." } else { "" };
+                m.tile(ui, Card::new(title, text).warn(w), &format!("fps.{id}"));
             }
         });
     });
-    section_banner(ui, "Удобства", "На FPS почти не влияют: HUD++, угол обзора, миникарта, полоски. Всё это есть и в игровой панели HUD++ (меню паузы → VASU+).", hex(0x2a1422), ACC);
+}
+
+/// Вкладка «Удобства»: HUD++, угол обзора, миникарта, полоски, прицел.
+pub fn tab_ease(m: &mut Main, ui: &mut Ui) {
+    let p = m.eng.pack.clone();
+    let (hud, opt) = (find(arr(&p, "base"), "hud"), arr(&p, "option"));
+    let feats = |m: &mut Main, ui: &mut Ui, ks: &[&str]| {
+        tiles(ui, |ui| {
+            for (k, _, title, desc, _) in catalog::HUD_FEATS.iter().filter(|f| ks.contains(&f.0)) {
+                m.tile(ui, Card::new(title, desc), &format!("hud.{k}"));
+            }
+        });
+    };
+    m.banner(ui, "Удобства", "На FPS почти не влияют: HUD++, угол обзора, миникарта, полоски. Всё это есть и в игровой панели HUD++ (меню паузы → VASU+).");
     // --- HUD++ ---
     group(ui, "HUD++", "Чище и легче HUD. Автор: HoppCX и jcStani", true, |ui| {
         m.card(ui, Card::new("Общий режим", "Четыре кнопки выставляют пункты ниже сразу; поменяете пункт руками, режим станет «Свой».")
@@ -525,12 +558,15 @@ pub fn tab_packs(m: &mut Main, ui: &mut Ui) {
                 }
             }
         });
-        shot(ui, "hudbtn", "Так выглядит кнопка VASU+ в меню игры: отсюда открывается панель HUD++.");
+        if query(ui).is_empty() {
+            shot(ui, "hudbtn", "Так выглядит кнопка VASU+ в меню игры: отсюда открывается панель HUD++.");
+        }
         feats(m, ui, &["gaugesoff"]);
-        ui.add_space(4.0);
-        ui.add_space(6.0);
-        ui.label(tb("Вкладки игровой панели HUD++ (меню паузы → VASU+): какие показывать в игре", 14.0, TXT));
-        ui.add_space(2.0);
+        if query(ui).is_empty() {
+            ui.add_space(10.0);
+            ui.label(tb("Вкладки игровой панели HUD++ (меню паузы → VASU+): какие показывать в игре", 14.0, TXT));
+            ui.add_space(2.0);
+        }
         tiles(ui, |ui| {
             for (k, title, desc) in catalog::HUD_TABS {
                 m.tile(ui, Card::new(title, desc), &format!("tab.{k}"));
@@ -595,6 +631,21 @@ jcStani: лёгкие полоски без скриптов, синие у со
             }
             m.tile(ui, Card::new("Упрощённая миникарта", "Карта HUD++ без лишних деталей. Выключено: обычная карта игры (рекомендуется)."), "mm.clean");
         });
+        if m.b("hud.rings") {
+            m.card(ui, Card::new("Полоска здоровья на миникарте", "Вид полоски на значках героев. Слева союзник, справа враг."), None, |m, ui, r| if r {
+                m.seg_key(ui, "mm.bar", &[("thin", "Тонкая"), ("std", "Обычная"), ("thick", "Толстая"), ("round", "Скруглённая")]);
+            } else {
+                ring_preview(ui, &m.s("mm.bar"), [&m.s("col.mmF"), &m.s("col.mmE")]);
+            });
+            for (key, label, game) in [("col.mmF", "Здоровье союзников на миникарте", "#ffffff"), ("col.mmE", "Здоровье врагов на миникарте", "#ff0000")] {
+                m.card(ui, Card::new(label, "Если в меню игры на вкладке «Миникарта» выбран другой цвет, работает он. Чтобы работал этот, нажмите там первый квадратик."), None, |m, ui, r| if r {
+                    let own = m.s(key);
+                    if let Some(c) = swatches(ui, &own, game) {
+                        m.set(key, c);
+                    }
+                });
+            }
+        }
     });
     group(ui, "Предметы и полоски", "Откаты под прицелом и вид полосок заклинаний.", false, |ui| {
         feats(m, ui, &["passives", "actives"]);
@@ -629,7 +680,9 @@ jcStani: лёгкие полоски без скриптов, синие у со
             });
         }
     });
-    wrap(ui, catalog::HUD_NOTE, 12.0, MUT);
+    if query(ui).is_empty() {
+        wrap(ui, catalog::HUD_NOTE, 12.0, MUT);
+    }
 }
 
 const HPBAR: &[(&str, &str)] = &[("std", "Стандартная"), ("rect", "Прямоугольная"), ("jc", "jcStani")];
@@ -656,6 +709,51 @@ fn cloth_tile(ui: &mut Ui, icon: i64, name: &str, on: &mut bool) -> bool {
     ch
 }
 
+/// Что выбрано, но ещё не в игре: строки для подсказки у надписи «есть неприменённые изменения».
+pub fn unapplied(m: &Main) -> String {
+    let tr = crate::i18n::tr;
+    let Some(was) = m.eng.state.get("applied").and_then(Value::as_object) else { return String::new() };
+    let now = m.cur_sel();
+    let mut out = std::collections::BTreeSet::new();
+    for k in was.keys().chain(now.keys()).filter(|k| was.get(*k) != now.get(*k)) {
+        // производные ключи: меняются вместе с частицами, тканью и полоской
+        if ["opt.particles", "opt.cloth", "opt.hpbars", "hpbar_rect"].contains(&k.as_str()) {
+            continue;
+        }
+        let name = match catalog::title(k) {
+            Some(("", n)) => tr(n),
+            Some((g, n)) => format!("{}: {}", tr(g), tr(n)),
+            None => tr(&cfg_item(m, k).0),
+        };
+        out.insert(match now.get(k) {
+            Some(Value::Bool(on)) => format!("• {name}: {}", tr(if *on { "включено" } else { "выключено" })),
+            _ => format!("• {name}"),
+        });
+    }
+    let (old, new) = (m.eng.state.get("applied_custom").cloned().unwrap_or(Value::Null), m.custom_sig());
+    let sig = |v: &Value, id: &Value| v[0].as_array().and_then(|a| a.iter().find(|e| e[0] == *id)).cloned();
+    for e in m.eng.items() {
+        let s = sig(&new, &e["id"]);
+        if s != sig(&old, &e["id"]) {
+            out.insert(format!("• {} «{}»: {}", tr("Мод"), crate::mods::s(e, "name"), tr(if crate::mods::enabled(e) { "включено" } else { "выключено" })));
+        }
+    }
+    let gone = old[0].as_array().map_or(0, |a| a.iter().filter(|e| sig(&new, &e[0]).is_none()).count());
+    if gone > 0 {
+        out.insert(format!("• {}: {gone}", tr("Удалено модов")));
+    }
+    if old[1] != new[1] {
+        out.insert(format!("• {}", tr("Автоисправление конфликтов")));
+    }
+    // длинный список не должен вылезать за экран
+    const MAX: usize = 20;
+    let mut lines: Vec<String> = out.iter().take(MAX).cloned().collect();
+    if out.len() > MAX {
+        lines.push(format!("{} {}", tr("и ещё"), out.len() - MAX));
+    }
+    lines.join("\n")
+}
+
 /// Название пункта выбора и группа в «Оптимизации», где он лежит.
 pub fn cfg_item(m: &Main, key: &str) -> (String, &'static str) {
     let id = key.split_once('.').map_or("", |x| x.1);
@@ -673,33 +771,27 @@ pub fn cfg_item(m: &Main, key: &str) -> (String, &'static str) {
     }
 }
 
-pub fn tab_damage(m: &mut Main, ui: &mut Ui) {
-    m.banner(ui, "Урон", "Как выглядят цифры урона, который наносите вы. Выберите, затем нажмите «Применить» при закрытой игре. То же меняется прямо в игре: меню паузы, VASU+, вкладка «Урон»; сохранённое в игре важнее выбранного здесь.");
-    const KINDS: &[(&str, &str)] = &[("vanilla", "Попадания"), ("cumulative", "Суммой"), ("hidden", "Скрыты")];
-    m.card(ui, Card::new("Числа урона", "Попадания: цифра с каждого попадания. Суммой: одна растущая цифра на цель. Скрыты: цифр нет. Чтобы были обе сразу, как в игре, поставьте в «Оптимизации» режим HUD «Выкл»."), None, |m, ui, r| {
-        if r {
-            m.seg_key(ui, "hud", KINDS);
-            return;
+/// Поиск: те же карточки, что на вкладках, но рисуются только подходящие под запрос, и переключать их можно прямо здесь.
+pub fn tab_search(m: &mut Main, ui: &mut Ui, q: &str) {
+    m.banner(ui, "Поиск настроек", "");
+    let top = ui.cursor().top();
+    set_query(ui, q);
+    ui.data_mut(|d| d.insert_temp(egui::Id::new("vasu_hits"), 0usize));
+    tab_packs(m, ui);
+    tab_ease(m, ui);
+    let skip = engine::skipped();
+    for (id, f) in [("vin", vin_cards as fn(&mut Main, &mut Ui)), ("haze", |m, ui| hero_cards(m, ui, "haze")), ("venator", |m, ui| hero_cards(m, ui, "venator")),
+        ("violet", |m, ui| hero_cards(m, ui, "violet")), ("theme", theme_cards), ("voice", voice_cards), ("gfx", tab_gfx)] {
+        if !skip.iter().any(|s| s == id) {
+            f(m, ui);
         }
-        // сразу видно, что изменил выбор
-        let cur = m.s("hud");
-        let now = match cur.as_str() {
-            "vanilla" => "Сейчас: видно урон каждого попадания, общей суммы рядом нет.",
-            "cumulative" => "Сейчас: урон складывается в одну цифру на цель.",
-            "hidden" => "Сейчас: числа урона не показываются.",
-            _ => "Сейчас: HUD не меняется, числа как в самой игре.",
-        };
-        ui.add(egui::Label::new(tb(now, 14.0, ACCT)).wrap());
-        if let Some(k) = m.preview(ui, KINDS, &cur, "dmg_") {
-            m.set("hud", k);
-        }
-    });
-    m.card(ui, Card::new("Размер цифр урона", "Впишите свой процент (от 30 до 300) или нажмите − и +. 100% как в игре. Работает с «Попадания» и «Суммой»."), None, |m, ui, r| {
-        if r {
-            m.number(ui, "dmg.size", 30.0, 300.0, 5.0, true, &|v| format!("{v:.0}%"));
-        }
-    });
-    m.card(ui, Card::new("Цифры урона без анимации", "Цифры появляются сразу своим цветом и размером, без вспышки и «выпрыгивания»."), Some("dmg.still"), |_, _, _| {});
+    }
+    set_query(ui, "");
+    if ui.data(|d| d.get_temp::<usize>(egui::Id::new("vasu_hits"))) == Some(0) {
+        // пустые ряды плиток оставили отступы: надпись ставим сразу под заголовком
+        let at = egui::pos2(ui.max_rect().left(), top + 12.0);
+        ui.painter().text(at, egui::Align2::LEFT_TOP, tr("Ничего не нашлось. Попробуйте другое слово."), font(15.0), MUT);
+    }
 }
 
 pub fn tab_mine(m: &mut Main, ui: &mut Ui) {
@@ -832,10 +924,34 @@ pub fn theme_cards(m: &mut Main, ui: &mut Ui) {
     }
 }
 
+/// Два значка миникарты с полоской HP, втрое крупнее игры. Размеры те же, что в engine::ring_css.
+fn ring_preview(ui: &mut Ui, bar: &str, own: [&str; 2]) {
+    const K: f32 = 3.0;
+    let (area, _) = ui.allocate_exact_size(egui::vec2(260.0, 120.0), egui::Sense::hover());
+    let p = ui.painter();
+    p.rect_filled(area, 6.0, egui::Color32::from_rgb(24, 40, 46));
+    // высота подложки, рамка вокруг заливки, скругление; без рамки заливка 2px у верхнего края
+    let (h, edge, round) = match bar { "thin" => (2.0, 0.0, 0.0), "thick" => (7.0, 1.0, 0.0), "round" => (7.0, 1.0, 3.0), _ => (5.0, 1.0, 0.0) };
+    for (i, (own, game, ring, hp)) in [(own[0], "#ffffff", "#ffefd7", 0.85), (own[1], "#ff0000", "#ff410d", 0.6)].into_iter().enumerate() {
+        let icon = egui::Rect::from_center_size(area.min + egui::vec2(70.0 + 120.0 * i as f32, 62.0), egui::Vec2::splat(28.0 * K));
+        let hex = |s: &str| egui::Color32::from_hex(s).unwrap_or(egui::Color32::WHITE);
+        p.circle_filled(icon.center(), icon.width() / 2.0, hex(ring));
+        p.circle_filled(icon.center(), icon.width() / 2.0 - 2.0 * K, egui::Color32::from_rgb(60, 66, 82));
+        let back = egui::Rect::from_min_size(icon.min + egui::vec2(icon.width() * 0.08, 0.0), egui::vec2(icon.width() * 0.84, h * K));
+        p.rect_filled(back, round * K, egui::Color32::BLACK);
+        let mut fill = back.shrink(edge * K);
+        if edge == 0.0 {
+            fill.set_height(2.0 * K);
+        }
+        fill.set_right(back.left() + back.width() * hp);
+        p.rect_filled(fill, (round - edge).max(0.0) * K, hex(if own.is_empty() { game } else { own }));
+    }
+}
+
 /// Палитра как в меню игры. Выдаёт "#rrggbb" нажатого квадратика, "" для первого («как было»).
 fn swatches(ui: &mut Ui, own: &str, game: &str) -> Option<String> {
     const CELL: f32 = 22.0;
-    let (area, _) = ui.allocate_exact_size(egui::vec2(CELL * 15.0, CELL * 2.0), egui::Sense::hover());
+    let (area, row) = ui.allocate_exact_size(egui::vec2(CELL * 15.0, CELL * 2.0), egui::Sense::hover());
     let mut picked = None;
     for (i, n) in crate::engine::SWATCHES.iter().enumerate() {
         let hex = u32::try_from(*n).ok().map(|n| {
@@ -843,7 +959,8 @@ fn swatches(ui: &mut Ui, own: &str, game: &str) -> Option<String> {
             format!("#{:02x}{:02x}{:02x}", c[0], c[1], c[2])
         });
         let cell = egui::Rect::from_min_size(area.min + egui::vec2((i % 15) as f32 * CELL, (i / 15) as f32 * CELL), egui::vec2(CELL, CELL));
-        let r = ui.interact(cell, ui.id().with(("swatch", i)), egui::Sense::click());
+        // номер от своего ряда: ui.id() у соседних карточек одинаковый, и клик засчитывался всем сразу
+        let r = ui.interact(cell, row.id.with(i), egui::Sense::click());
         let color = egui::Color32::from_hex(hex.as_deref().unwrap_or(game)).unwrap_or(egui::Color32::WHITE);
         ui.painter().rect_filled(cell.shrink(3.0), 3.0, color);
         if hex.is_none() {
@@ -862,7 +979,7 @@ fn swatches(ui: &mut Ui, own: &str, game: &str) -> Option<String> {
 
 pub fn voice_cards(m: &mut Main, ui: &mut Ui) {
     heading(ui, "Голосовые напоминания", "Озвучка Deadlock for Dummies: встроена в HUD++ (pak01) и звуки в pak15");
-    if m.s("hud") == "off" && m.b("voice") {
+    if query(ui).is_empty() && m.s("hud") == "off" && m.b("voice") {
         ui.label(t("озвучка таймеров встраивается в HUD++, без него она не поставится", 13.0, WARN));
     }
     m.card(ui, Card::new("Напоминания о таймерах", "Голос заранее говорит, что скоро появится на карте. По стандарту предупреждает за 20 секунд до события; число можно поменять \
@@ -894,15 +1011,18 @@ pub fn tab_gfx(m: &mut Main, ui: &mut Ui) {
             m.set("gfx.scale", v as i64);
         }
     });
+    let shown: Vec<&str> = engine::GFX.iter().filter(|g| found(ui, &[g.1])).map(|g| g.0).collect();
+    if !shown.is_empty() {
     egui::Frame::new().fill(CARD).stroke(Stroke::new(1.0, LINE)).corner_radius(CornerRadius::same(6)).inner_margin(14).show(ui, |ui| {
         ui.set_width(ui.available_width());
-        for (key, label, ch, _) in engine::GFX {
+        for (key, label, ch, _) in engine::GFX.iter().filter(|g| shown.contains(&g.0)) {
             ui.horizontal(|ui| {
                 ui.allocate_ui_with_layout(Vec2::new(240.0, 28.0), Layout::left_to_right(Align::Center), |ui| { ui.set_min_width(240.0); ui.label(t(*label, 14.0, TXT)); });
                 m.seg_key(ui, &format!("gfx.{key}"), ch);
             });
         }
     });
+    }
     // --- масштабирование: значения берём из video.txt один раз ---
     if !m.bufs.contains_key("gfx.read") {
         m.bufs.insert("gfx.read".into(), "1".into());
@@ -947,6 +1067,9 @@ pub fn tab_gfx(m: &mut Main, ui: &mut Ui) {
             });
         }
     });
+    if !query(ui).is_empty() {
+        return;
+    }
     let load = engine::gfx_load(&m.cur_sel());
     ui.add_space(12.0);
     ui.label(t(format!("Условная нагрузка графики: {load:.0}%   ·   пикселей рендера: {px:.0}%"), 14.0, TXT));

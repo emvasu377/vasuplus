@@ -788,6 +788,9 @@ fn open_own(m: &mut Main, ctx: &egui::Context, hero: &str, title: &str, file: &s
 
 /// Окно 3D под карточкой вшитого скина.
 pub fn own_block(m: &mut Main, ui: &mut Ui, hero: &str) {
+    if !query(ui).is_empty() {
+        return;
+    }
     let Some((title, file)) = own_model(m, hero) else { return };
     let page = format!("own:{hero}");
     // переключили вариант скина при открытом окне — сразу показываем новый
@@ -1860,6 +1863,10 @@ pub fn sync_addons(m: &mut Main, loud: bool, check_all: bool) {
         if loud {
             msg_err(if m.eng.game.is_none() { "Папка Deadlock не найдена. Нажмите на надпись под логотипом, чтобы указать её." } else { "Deadlock запущен. Закройте игру и нажмите кнопку снова." });
         }
+        return;
+    }
+    // настройки слетели: перенос модов применил бы всё сам, а это решает пользователь
+    if !loud && m.eng.lost() {
         return;
     }
     let before: HashSet<String> = m.eng.items().iter().map(|e| mods::s(e, "id").to_string()).collect();

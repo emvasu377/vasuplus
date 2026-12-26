@@ -9,12 +9,14 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{channel, Receiver, Sender};
 use std::sync::Arc;
 
-const RESET_HINT: &str = "Всё, что поставило приложение, уберётся из игры, gameinfo.gi вернётся к состоянию до приложения.\nВсе пункты и все моды выключатся. Чужие файлы в addons не трогаются.\nИгра должна быть закрыта.";
+const RESET_HINT: &str = "Всё, что поставило приложение, уберётся из игры, gameinfo.gi станет чистым, как от Deadlock.\nВсе пункты и все моды выключатся. Чужие файлы в addons не трогаются.\nИгра должна быть закрыта.";
 const SW_HINT:&str = "Включено: после «Применить» этот пункт запишется в игру.\nВыключено: пункт не ставится, в игре остаётся как без VASU+.";
 const EMVASU_ASK: &str = "Поставить конфиг EMVASU? Все ваши пункты, моды и настройки графики заменятся на настройки автора. Ваши запомнятся: вернуть их можно кнопкой «Вернуть моё» слева.";
+/// Тот же вопрос автору: у него «Вернуть моё» нет.
+const OWNER_ASK: &str = "Поставить EMVASU cfg? Текущие пункты, моды и графика заменятся вашим сохранённым набором.";
 /// Имя, под которым учтён gameinfo.gi, уже стоявший до приложения: его возвращать некуда.
 const FOUND_CFG: &str = "текущий gameinfo.gi";
-pub const TABS:&[(&str, &str)] = &[("Оптимизация", "▦"), ("EMVASU mods", "♥"), ("Мои моды", "★"), ("Моды", "⌕"), ("Графика", "◐"), ("Урон", "✦")];
+pub const TABS:&[(&str, &str)] = &[("Оптимизация", "▦"), ("EMVASU mods", "♥"), ("Мои моды", "★"), ("Моды", "⌕"), ("Графика", "◐"), ("Удобства", "◎")];
 
 pub enum Msg {
     Log(String),
@@ -60,6 +62,8 @@ pub struct Main {
     pub eng: Engine,
     pub sel: Sel,
     pub tab: usize,
+    /// поиск настроек в боковой панели
+    find: String,
     pub busy: bool,
     pub status: String,
     pub prog: f32,
@@ -80,11 +84,34 @@ pub struct Main {
     pub view3d: Option<crate::view3d::View>,
     /// (версия, ссылка на exe, размер), если на GitHub вышла новее
     update: Option<(String, String, u64)>,
+    /// поставленное слетело или устарело: текст плашки внизу, само не ставится
+    lost: Option<&'static str>,
     /// идёт установка заново после обновления игры: в конце сообщить об этом
     repairing: bool,
     /// идёт замер FPS
     pub benching: bool,
     cfg_seen: bool,
+}
+
+/// Брать ли сохранённый выбор при запуске: тип как у значения по умолчанию, а у пунктов без него (mm.clean, tab.*, масштабирование) хватает известного ключа.
+fn keep_saved(sel: &Sel, k: &str, v: &Value) -> bool {
+    match (sel.get(k), v) {
+        (Some(Value::Bool(_)), Value::Bool(_)) | (Some(Value::String(_)), Value::String(_)) => true,
+        (Some(Value::Number(x)), Value::Number(y)) => x.is_f64() == y.is_f64(),
+        (Some(_), _) => false,
+        (None, _) => (k.starts_with("col.") && v.is_string()) || (catalog::title(k).is_some() && (v.is_boolean() || v.is_string())),
+    }
+}
+
+#[test]
+fn saved_choice_survives_restart() {
+    let sel: Sel = serde_json::from_value(json!({"fog.off": true, "fov": 2.4})).unwrap();
+    for (k, v) in [("mm.clean", json!(true)), ("tab.mm", json!(false)), ("gfx.r_citadel_upscaling", json!("1")), ("fog.off", json!(false)), ("fov", json!(2.35)), ("col.mmF", json!("#99ff99"))] {
+        assert!(keep_saved(&sel, k, &v), "{k}");
+    }
+    for (k, v) in [("fog.off", json!("x")), ("fov", json!(2)), ("old.key", json!(true))] {
+        assert!(!keep_saved(&sel, k, &v), "{k}");
+    }
 }
 
 impl Main {
@@ -123,13 +150,8 @@ impl Main {
             }
             eng.state["uiver"] = 3.into();
         }
-        let same = |a: &Value, b: &Value| match (a, b) {
-            (Value::Bool(_), Value::Bool(_)) | (Value::String(_), Value::String(_)) => true,
-            (Value::Number(x), Value::Number(y)) => x.is_f64() == y.is_f64(),
-            _ => false,
-        };
         for (k, v) in saved {
-            if sel.get(&k).is_some_and(|d| same(d, &v)) || (k.starts_with("col.") && v.is_string()) {
+            if keep_saved(&sel, &k, &v) {
                 sel.insert(k, v);
             }
         }
@@ -176,8 +198,8 @@ impl Main {
             });
         }
         let tex = Tex { side_logo: blended(ctx, 176, SIDE, 1.0), wordmark: wordmark(ctx) };
-        let mut m = Main { eng, sel, tab: 0, busy: false, status: String::new(), prog: 0.0, tx, rx, running, tex, bufs: HashMap::new(),
-            db: db::Db::default(), mods_ver: 0, conf: HashMap::new(), conf_ver: u64::MAX, ctx: ctx.clone(), asked: false, detail: None, view3d: None, update: None, repairing: false, benching: false, cfg_seen: false };
+        let mut m = Main { eng, sel, tab: 0, find: String::new(), busy: false, status: String::new(), prog: 0.0, tx, rx, running, tex, bufs: HashMap::new(),
+            db: db::Db::default(), mods_ver: 0, conf: HashMap::new(), conf_ver: u64::MAX, ctx: ctx.clone(), asked: false, detail: None, view3d: None, update: None, lost: None, repairing: false, benching: false, cfg_seen: false };
         {
             let (tx, ctx) = (m.tx.clone(), ctx.clone());
             std::thread::spawn(move || {
@@ -189,6 +211,7 @@ impl Main {
         if let Ok(t) = std::env::var("MYLOCK_TAB") {
             m.tab = TABS.iter().position(|x| x.0 == t).unwrap_or(0);
         }
+        m.find = std::env::var("MYLOCK_FIND").unwrap_or_default();
         let mode = m.hud_detect();
         m.sel.insert("hud.mode".into(), mode.into());
         // оба были включены ещё до этого правила: остаётся яркое освещение
@@ -342,6 +365,9 @@ impl Main {
         if self.eng.game.is_none() {
             return ("папка игры не найдена".into(), BAD);
         }
+        if let Some(s) = self.lost {
+            return (s.into(), WARN);
+        }
         let Some(applied) = self.eng.state.get("applied") else { return ("приложением ещё ничего не применялось".into(), WARN) };
         if applied != &Value::Object(self.cur_sel()) || self.custom_sig() != self.eng.state.get("applied_custom").cloned().unwrap_or(Value::Null) {
             return ("есть неприменённые изменения".into(), WARN);
@@ -359,6 +385,7 @@ impl Main {
             msg_err(&e);
             return;
         }
+        self.lost = None;
         self.eng.drop_snapshot();
         for o in self.eng.items_mut() {
             o["enabled"] = false.into();
@@ -388,7 +415,8 @@ impl Main {
             (Ok(text), Ok(sel)) => (text, sel),
             (Err(e), _) | (_, Err(e)) => return msg_err(&e),
         };
-        let yes = rfd::MessageDialog::new().set_title("VASU+").set_description(tr(EMVASU_ASK)).set_buttons(rfd::MessageButtons::YesNo).show() == rfd::MessageDialogResult::Yes;
+        let ask = if self.eng.state["owner"] == true { OWNER_ASK } else { EMVASU_ASK };
+        let yes = rfd::MessageDialog::new().set_title("VASU+").set_description(tr(ask)).set_buttons(rfd::MessageButtons::YesNo).show() == rfd::MessageDialogResult::Yes;
         if !yes {
             return;
         }
@@ -399,7 +427,7 @@ impl Main {
         if self.eng.cfg_name().as_deref() != Some("EMVASU cfg") {
             return;
         }
-        self.eng.keep_snapshot(mine);
+        self.eng.own_cfg_done(mine);
         // все пункты, моды и настройки графики как у автора, и сразу в игру
         self.sel.extend(sel);
         self.bufs.clear();
@@ -448,7 +476,7 @@ impl Main {
         self.eng.cfg_synced(&set, &synced);
         // EMVASU cfg следом заменяет все пункты на авторские: перечислять выключенное нечего
         if !found {
-            return msg_info("Конфиг EMVASU установлен. Ваши настройки запомнены: вернуть их можно кнопкой «Вернуть моё» слева.");
+            return msg_info(if self.eng.state["owner"] == true { "EMVASU cfg установлен." } else { "Конфиг EMVASU установлен. Ваши настройки запомнены: вернуть их можно кнопкой «Вернуть моё» слева." });
         }
         let mut msg = format!("В вашем gameinfo.gi уже стоят параметры не от VASU+ ({} шт.). Приложение их учло: пункты «Оптимизации» подстроены под файл, переключать заново не нужно (включено по файлу: {}). Сам файл сохранён и не будет перезаписан.", crate::engine::cvar_count(text), on.len());
         let shown: Vec<_> = off.iter().filter(|o| !values.iter().any(|v| v.0 == o.0)).collect();
@@ -462,6 +490,14 @@ impl Main {
         msg_info(&msg);
         if let Some((k, _)) = off.first() {
             self.cfg_goto(k);
+        }
+    }
+
+    fn save_cfg(&mut self) {
+        let Some(p) = rfd::FileDialog::new().set_title(tr("Сохранить свой конфиг")).set_file_name("moy-konfig.zip").add_filter(tr("Архив"), &["zip"]).save_file() else { return };
+        match self.eng.export_cfg(&p) {
+            Ok(()) => msg_info("Архив с вашими gameinfo.gi и video.txt сохранён."),
+            Err(e) => msg_err(&format!("Не удалось собрать архив: {e}")),
         }
     }
 
@@ -508,10 +544,11 @@ impl Main {
         self.eng.has_snapshot() || self.eng.cfg_name().is_some_and(|n| n != FOUND_CFG)
     }
 
-    /// Открывает «Оптимизацию» на группе, где лежит пункт.
+    /// Открывает «Оптимизацию» (угол обзора в «Удобствах») на группе, где лежит пункт.
     pub fn cfg_goto(&mut self, key: &str) {
         let g = crate::tabs::cfg_item(self, key).1;
-        self.tab = 0;
+        self.tab = if g == "Угол обзора (FOV)" { 5 } else { 0 };
+        self.find.clear();
         self.ctx.data_mut(|d| {
             d.insert_persisted(egui::Id::new(("vasu_group", g)), true);
             d.insert_temp(egui::Id::new("vasu_goto"), g.to_string());
@@ -548,6 +585,9 @@ impl Main {
         }
     }
     pub fn master_btns(&mut self, ui: &mut Ui, keys: &[String]) {
+        if !query(ui).is_empty() {
+            return;
+        }
         ui.horizontal(|ui| {
             ui.label(t("Всё сразу:", 13.0, MUT));
             for (label, val) in [("включить все", true), ("выключить все", false)] {
@@ -562,6 +602,9 @@ impl Main {
         });
     }
     pub fn banner(&self, ui: &mut Ui, title: &str, text: &str) {
+        if !query(ui).is_empty() {
+            return;
+        }
         ui.add_space(6.0);
         let w = ui.available_width();
         ui.vertical(|ui| {
@@ -667,14 +710,18 @@ impl Main {
         self.apply_sel(sel);
     }
 
-    /// Обновление игры стёрло поставленное: ставим применённое заново.
+    /// Обновление игры стёрло поставленное: внизу появится плашка, в игру само ничего не пишется.
     fn repair(&mut self) {
-        if self.busy || engine::game_running() || !(self.eng.wiped() || self.eng.outdated_layouts()) {
+        if self.busy || engine::game_running() {
             return;
         }
-        let Some(Value::Object(sel)) = self.eng.state.get("applied").cloned() else { return };
-        self.repairing = true;
-        self.apply_sel(sel);
+        self.lost = if !self.eng.state["applied"].is_object() {
+            None
+        } else if self.eng.wiped() {
+            Some("⚠ Слетел gameinfo: нажмите «Применить»")
+        } else {
+            self.eng.outdated_layouts().then_some("⚠ Моды устарели: нажмите «Применить»")
+        };
     }
 
     /// Кнопка в боковой панели: то же самое по просьбе, с ответом в любом случае.
@@ -777,6 +824,7 @@ impl Main {
                     let repaired = std::mem::take(&mut self.repairing);
                     match r {
                         Ok(st) => {
+                            self.lost = None;
                             for k in ["owned", "first_run", "applied", "applied_custom", "cfg"] {
                                 if let Some(v) = st.get(k) {
                                     self.eng.state[k] = v.clone();
@@ -788,7 +836,7 @@ impl Main {
                             if self.eng.owned().values().any(|r| r["stale"] == true) {
                                 msg_info("Часть модов ещё не обновлена под новую версию игры. Чтобы игра не падала, их изменения интерфейса временно выключены, остальное работает.\n\nКогда авторы обновят моды, нажмите «Обновить данные паков» и «Применить».");
                             } else if repaired {
-                                msg_info("После обновления Deadlock настройки слетели. VASU+ поставила всё заново.");
+                                msg_info("Готово: настройки, моды и фиксы снова стоят в игре.");
                             }
                         }
                         Err(e) => {
@@ -836,6 +884,16 @@ impl Main {
         egui::Panel::left("side").exact_size(190.0).resizable(false).frame(egui::Frame::new().fill(SIDE).inner_margin(Margin::symmetric(8, 6))).show(root, |ui| self.side(ui));
         egui::Panel::bottom("actions").frame(egui::Frame::new().fill(SIDE).inner_margin(Margin::symmetric(18, 8))).show(root, |ui| self.actions(ui));
         egui::CentralPanel::default().frame(egui::Frame::new().fill(BG).inner_margin(Margin { left: 18, right: 8, top: 0, bottom: 0 })).show(root, |ui| {
+            let q = self.find.trim().to_string();
+            if !q.is_empty() {
+                egui::ScrollArea::vertical().id_salt("find").auto_shrink([false, false]).show(ui, |ui| {
+                    ui.set_width(ui.available_width() - 20.0);
+                    ui.data_mut(|d| d.insert_temp(egui::Id::new("vasu_brief"), true));
+                    crate::tabs::tab_search(self, ui, &q);
+                    ui.add_space(20.0);
+                });
+                return;
+            }
             if self.db.page_open(self.tab) {
                 db::page_view(self, ui);
                 return;
@@ -846,15 +904,16 @@ impl Main {
             }
             egui::ScrollArea::vertical().id_salt(self.tab).auto_shrink([false, false]).show(ui, |ui| {
                 ui.set_width(ui.available_width() - 20.0);
-                // в «Оптимизации» и «Графике» описания в карточках короткие, полный текст в подсказке
-                ui.data_mut(|d| d.insert_temp(egui::Id::new("vasu_brief"), matches!(self.tab, 0 | 4)));
+                // в «Оптимизации», «Графике» и «Удобствах» описания в карточках короткие, полный текст в подсказке
+                ui.data_mut(|d| d.insert_temp(egui::Id::new("vasu_brief"), matches!(self.tab, 0 | 4 | 5)));
                 match self.tab {
                     0 => crate::tabs::tab_packs(self, ui),
                     1 => crate::tabs::tab_emvasu(self, ui),
                     2 => crate::tabs::tab_mine(self, ui),
                     3 => db::tab_db(self, ui),
                     4 => crate::tabs::tab_gfx(self, ui),
-                    _ => crate::tabs::tab_damage(self, ui),
+                    5 => crate::tabs::tab_ease(self, ui),
+                    _ => {}
                 }
                 ui.add_space(20.0);
             });
@@ -976,7 +1035,14 @@ impl Main {
                 apply = pill_btn(ui, label, fill, fg, 15.0, pad).clicked() && !busy;
                 if !busy && !on && self.eng.game.is_some() {
                     ui.add_space(6.0);
-                    ui.label(t(if ready { "Готово" } else { &p }, 12.0, if ready { GOOD } else { pc }));
+                    if self.lost.is_some() {
+                        apply |= pill_btn(ui, &p, hex(0x2b2314), WARN, 13.0, pad).clicked();
+                    } else {
+                        let r = ui.label(t(if ready { "Готово" } else { &p }, 12.0, if ready { GOOD } else { pc }));
+                        if !ready && self.eng.state.get("applied").is_some() {
+                            r.on_hover_ui(|ui| { ui.label(t(crate::tabs::unapplied(self), 13.0, TXT)); });
+                        }
+                    }
                 }
             });
         });
@@ -990,8 +1056,19 @@ impl Main {
     }
     fn side(&mut self, ui: &mut Ui) {
         ui.add_space(4.0);
-        for (i, (name, ic)) in TABS.iter().enumerate() {
-            let on = self.tab == i;
+        ui.horizontal(|ui| {
+            let w = ui.available_width() - if self.find.is_empty() { 0.0 } else { 30.0 };
+            let r = ui.add(egui::TextEdit::singleline(&mut self.find).hint_text(t("Поиск настроек…", 13.5, MUT)).desired_width(w - 16.0).font(font(14.0)).margin(Margin::symmetric(8, 7)));
+            let esc = r.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Escape));
+            if !self.find.is_empty() && (ui.add(egui::Button::new(t("✕", 13.0, MUT)).frame(false)).clicked() || esc) {
+                self.find.clear();
+            }
+        });
+        ui.add_space(4.0);
+        // «Удобства» показываем под «Оптимизацией», номера вкладок прежние
+        for i in [0, 5, 1, 2, 3, 4] {
+            let (name, ic) = TABS[i];
+            let on = self.tab == i && self.find.trim().is_empty();
             let (r, resp) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 36.0), Sense::click());
             let hot = resp.hovered();
             if on || hot {
@@ -1000,6 +1077,7 @@ impl Main {
             nav_text(ui, r, ic, name, if hot { BG } else if on { ACCT } else { MUT });
             if resp.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
                 self.tab = i;
+                self.find.clear();
                 self.detail = None; // открытый мод принадлежит прежней вкладке
                 if i == 2 {
                     db::sync_addons(self, false, false);
@@ -1051,6 +1129,14 @@ impl Main {
             if resp.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text(tr("Возвращает ваши настройки, какими они были до конфига.")).clicked() {
                 self.cfg_restore();
             }
+        }
+        let (r, resp) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 36.0), Sense::click());
+        if resp.hovered() {
+            ui.painter().rect_filled(r, CornerRadius::same(4), GLOW);
+        }
+        nav_text(ui, r, "⇧", "Сохранить cfg", if resp.hovered() { BG } else { ACCT });
+        if resp.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text(tr("Сохраняет ваши gameinfo.gi и video.txt в zip.")).clicked() && !self.busy {
+            self.save_cfg();
         }
         // перенос из Mod Manager виден с любой вкладки и пропадает, когда переносить нечего
         if db::can_import(self) {

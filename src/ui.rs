@@ -237,8 +237,48 @@ pub fn icon_for(title: &str) -> &'static str {
     ICONS.iter().find(|(k, _)| title.contains(k)).map(|x| x.1).unwrap_or("●")
 }
 
+/// Запрос поиска настроек; пустой: поиск выключен.
+pub fn query(ui: &Ui) -> String {
+    ui.data(|d| d.get_temp(egui::Id::new("vasu_q"))).unwrap_or_default()
+}
+pub fn set_query(ui: &Ui, q: &str) {
+    ui.data_mut(|d| d.insert_temp(egui::Id::new("vasu_q"), q.to_string()));
+}
+/// Подходит ли пункт под поиск (без поиска подходит всё). Считает найденное.
+pub fn found(ui: &Ui, texts: &[&str]) -> bool {
+    let q = query(ui);
+    let all = q.is_empty() || matches(&q, &texts.iter().map(|s| format!("{s}\n{}\n", tr(s))).collect::<String>());
+    if all {
+        ui.data_mut(|d| *d.get_temp_mut_or(egui::Id::new("vasu_hits"), 0usize) += 1);
+    }
+    all
+}
+/// Все слова запроса есть в тексте. У длинных слов окончание не важно: «миникарта» находит «на миникарте».
+fn matches(q: &str, text: &str) -> bool {
+    const SAME: [(&str, &str); 6] = [("хп", "hp"), ("hp", "здоров"), ("хп", "здоров"), ("фпс", "fps"), ("фов", "fov"), ("худ", "hud")];
+    let low = |s: &str| s.to_lowercase().replace('ё', "е");
+    let text = low(text);
+    low(q).split_whitespace().all(|w| {
+        let n = w.chars().count();
+        let stem: String = w.chars().take(if n > 5 { n - 2 } else if n == 5 { 4 } else { n }).collect();
+        text.contains(&stem) || SAME.iter().any(|(a, b)| *a == w && text.contains(b))
+    })
+}
+#[test]
+fn search_words() {
+    let t = "Здоровье героев на миникарте. Полоска здоровья";
+    for q in ["мини", "миникарта", "хп", "HP миникарта", "полоска героев"] {
+        assert!(matches(q, t), "{q}");
+    }
+    assert!(!matches("туман", t) && !matches("миникарта туман", t));
+}
+
 /// Заголовок раздела с малиновой чертой слева.
 pub fn heading(ui: &mut Ui, title: &str, text: &str) {
+    // в поиске заголовок виден, только если нашлась вся группа
+    if !query(ui).is_empty() && !found(ui, &[title]) {
+        return;
+    }
     ui.add_space(16.0);
     ui.horizontal(|ui| {
         let h = if text.is_empty() { 24.0 } else { 44.0 };
@@ -277,6 +317,9 @@ impl<'a> Card<'a> {
     }
     /// f(ui, true) рисует правую часть (справа налево), f(ui, false) то, что под описанием.
     pub fn show(self, ui: &mut Ui, mut f: impl FnMut(&mut Ui, bool)) {
+        if !found(ui, &[self.title, self.text]) {
+            return;
+        }
         ui.add_space(4.0);
         ui.horizontal(|ui| {
             Frame::new().fill(CARD).corner_radius(CornerRadius::same(6)).inner_margin(Margin::symmetric(14, 10)).show(ui, |ui| {

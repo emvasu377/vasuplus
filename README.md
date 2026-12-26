@@ -20,14 +20,14 @@
 
 ## Что умеет
 
-- **Оптимизация.** Настройки взяты из паков CompLock (deadlockconfig.com): HUD++, исправления движка, урезанные эффекты и физика, угол обзора. Прирост FPS оценивается по данным того же сайта.
+- **Оптимизация.** Настройки взяты из паков CompLock (deadlockconfig.com): исправления движка, урезанные эффекты и физика. Прирост FPS оценивается по данным того же сайта.
+- **Удобства.** HUD++, угол обзора, миникарта, полоски здоровья, прицел и вспышка при попадании.
 - **EMVASU mods.** Набор VASU+: скин, звуки и прицел Виндикты, скины Хейзы, Венатора и Виолет, Custom HUD colors, голосовые напоминания, EMVASU outlines, VASU+ Hit Flash, Better Builds, Deadlock PLUS, Show Rank.
 - **Мои моды.** Всё, что вы скачали или добавили сами. Удалить мод можно корзиной на карточке. Моды из папки игры появляются здесь сами, а моды из Deadlock Mod Manager переносятся одной кнопкой; если им нужен фикс, программа об этом скажет.
 - **3D-просмотр.** Если мод меняет модель персонажа, кнопка «3D-модель» покажет её до установки. Перекраску программа отличает от новой модели.
 - **Меню прямо в игре (ESC).** Вкладки VASU+: HUD, миникарта (упрощённая или обычная), прицел, урон, угол обзора, цвета (в том числе своей полоски здоровья) и «Тайминги» с голосовыми напоминаниями на 2:00, 3:00, 5:00 и 8:00.
 - **Моды.** Каталог GameBanana: мод ставится в одно нажатие. Свои моды в формате `.vpk`, `.zip`, `.rar` или `.7z`: части мода включаются по отдельности, конфликты файлов программа разводит сама.
 - **EMVASU cfg.** Все настройки автора одним нажатием; кнопка «Вернуть моё» возвращает ваши.
-- **Урон.** Вид и размер цифр урона, показ без анимации.
 - **Графика.** Правка `video.txt` и готовые наборы настроек.
 - Кнопка «Сбросить» возвращает все настройки к изначальным.
 
@@ -55,10 +55,6 @@
 
 ![Графика](docs/screens/ru/5-graphics.png)
 
-**Урон**
-
-![Урон](docs/screens/ru/6-damage.png)
-
 ## English
 
 [Screenshots](#screenshots)
@@ -84,7 +80,6 @@ If Windows shows "Windows protected your PC", click **More info → Run anyway**
 - **In-game menu (ESC).** VASU+ tabs: HUD, minimap (simplified or original), crosshair, damage, field of view, colors (your health bar too) and Timings with voice reminders at 2:00, 3:00, 5:00 and 8:00.
 - **Mods.** GameBanana catalog with one-click install. You can also add your own `.vpk`, `.zip`, `.rar` or `.7z` mods: parts of a mod can be toggled separately and file conflicts are fixed automatically.
 - **EMVASU cfg.** All of the author's settings in one click; «Restore mine» brings yours back.
-- **Damage.** Look and size of damage numbers, with or without animation.
 - **Graphics.** Edits `video.txt` and offers ready presets.
 - **Reset** restores all settings to the defaults.
 
@@ -111,10 +106,6 @@ The exe includes these mods by other authors, unchanged, under CC BY-NC-ND 4.0: 
 **Graphics**
 
 ![Graphics](docs/screens/en/5-graphics.png)
-
-**Damage**
-
-![Damage](docs/screens/en/6-damage.png)
 
 ## Сборка из исходников
 

@@ -382,7 +382,7 @@ pub fn default_sel() -> Sel {
         "hpbar": "rect", "vin": "burden", "vin.skin": "makiatto", "vin.fire": "izanagi", "vin.reload": true, "vin.ult": true, "vin.scope": "cross",
         "vin.zoom": 1.35, "vin.zoom.std": false, "mod.haze": false, "mod.haze.voice": false, "mod.venator": false, "mod.violet": false, "snow.off": false, "snow.ground": false, "fog.off": true,
         "voice": true, "voice.lead": 20, "gfx.scale": 100, "gfx.preset": "Минимум, но не плоско", "phys.props": true, "keep.rugs": true, "keep.tex": true, "view.dist": 7000, "dmg.size": 100, "dmg.still": false,
-        "theme.abil": PINK_HEX, "theme.stam": PINK_HEX, "theme.ammo": PINK_HEX, "theme.points": PINK_HEX})).unwrap();
+        "mm.bar": "std", "theme.abil": PINK_HEX, "theme.stam": PINK_HEX, "theme.ammo": PINK_HEX, "theme.points": PINK_HEX})).unwrap();
     for o in ["soundcap", "brighterlighting", "ragdolls", "ticklines"] {
         s.insert(format!("opt.{o}"), true.into());
     }
@@ -479,6 +479,18 @@ fn rebase_gameinfo(stock: &str, template: &str) -> R<String> {
         text.insert_str(at, "\t\t\tMod\t\t\t\tcitadel\n\t\t\tWrite\t\t\t\tcitadel\n\t\t\tGame\t\t\t\tcitadel/addons\n");
     }
     Ok(text)
+}
+
+/// Чистый gameinfo.gi от игры: без нашей метки, папки модов и чужих параметров.
+fn stock_gi(t: &str) -> bool {
+    t.contains("ConVars") && !t.contains(MARK) && !t.contains("citadel/addons") && alien_vars(t) <= 14
+}
+
+/// Сколько параметров файла отличается от чистого gameinfo.gi, вшитого в приложение.
+/// shortcut: до 14 отличий считаем обновлением игры, а не чужим конфигом.
+fn alien_vars(t: &str) -> usize {
+    let own = quoted_map(&fs::read_to_string(format!("{}/gameinfo_stock.gi", lib())).unwrap_or_default());
+    quoted_map(t).iter().filter(|(k, v)| own.get(*k) != Some(*v)).count()
 }
 
 /// Туман выключен в паке CompLock, но строки лежат вне ConVars: перенос блока их не захватывает.
@@ -1108,6 +1120,8 @@ impl Engine {
         let voice = b(sel, "voice") && hudfile.is_some();
         let trig: Vec<(i64, bool)> = VOICE.iter().map(|(t, ..)| (*t, bd(sel, &format!("voice.{t}"), true))).collect();
         let mmclean = b(sel, "mm.clean");
+        let mmbar = st(sel, "mm.bar");
+        let mmcol = ["col.mmF", "col.mmE"].map(|k| Some(st(sel, k)).filter(|v| !v.is_empty()).map(rgb));
         let hidden: Vec<&'static str> = catalog::HUD_TABS.iter().filter(|t| !bd(sel, &format!("tab.{}", t.0), true)).map(|t| t.0).collect();
         let lead = sel.get("voice.lead").and_then(Value::as_f64).unwrap_or(20.0) as i64;
         let orb = Some(st(sel, "col.orb")).filter(|v| !v.is_empty()).map(rgb);
@@ -1126,7 +1140,7 @@ impl Engine {
             let vin = st(sel, "vin") != "off" && !(b(sel, "vin.zoom.std") && st(sel, "vin.scope") == "std");
             let fov = if b(sel, "fov.auto") { 1.75 } else { f(sel, "fov").max(1.75) };
             let zoom = if b(sel, "vin.zoom.std") { 3.5 } else { f(sel, "vin.zoom") };
-            let key = format!("hud37|{orb:?}|{stat:?}|{hidden:?}|{mmclean}|{vin}|{fov}|{zoom}|{cols:?}|{game_stamp:?}|{ru}|{mode}|{size}|{still}|{}|{crc}|{theme}|{voice}|{:?}|{lead}|{:?}|{}", hudfile.unwrap_or("None"), if voice { trig.clone() } else { vec![] }, want,
+            let key = format!("hud40|{orb:?}|{stat:?}|{hidden:?}|{mmclean}|{mmbar}|{mmcol:?}|{vin}|{fov}|{zoom}|{cols:?}|{game_stamp:?}|{ru}|{mode}|{size}|{still}|{}|{crc}|{theme}|{voice}|{:?}|{lead}|{:?}|{}", hudfile.unwrap_or("None"), if voice { trig.clone() } else { vec![] }, want,
                               self.libsig(&["theme_pink.vpk", "voice_hud.vpk"]));
             let lib = lib.clone();
             let trig = trig.clone();
@@ -1163,7 +1177,7 @@ impl Engine {
                     ammo_size(&mut files, theme)?;
                     colors_tab(&mut files, theme.then_some(&cols), &stat, &game_ui)?;
                     camera_tab(&mut files, fov, zoom, vin)?;
-                    minimap_style(&mut files, mmclean)?;
+                    minimap_style(&mut files, mmclean, mmbar, mmcol)?;
                     aspect_fix(&mut files, &game_ui);
                     if voice {
                         voice_menu(&mut files, &trig)?;
@@ -1505,9 +1519,14 @@ impl Engine {
         })
     }
 
+    /// Поставленное стёрто или устарело после обновления игры.
+    pub fn lost(&self) -> bool {
+        self.wiped() || self.outdated_layouts()
+    }
+
     /// Кнопка «Проверить»: слетело всё или gameinfo.gi расходится с тем, что применяли.
     pub fn drifted(&self) -> bool {
-        if self.wiped() || self.outdated_layouts() {
+        if self.lost() {
             return true;
         }
         let Some(Value::Object(mut sel)) = self.state.get("applied").cloned() else { return false };
@@ -1602,10 +1621,9 @@ impl Engine {
     }
 
     /// Текст gameinfo.gi, если в нём уже стоят чужие параметры (не от приложения, не наш конфиг).
-    /// shortcut: «чужой» = больше 14 включённых параметров без нашей метки; у чистого файла игры их меньше.
     pub fn gi_foreign(&self) -> Option<String> {
         let t = fs::read_to_string(&self.gi).ok()?;
-        (!t.contains(MARK) && self.cfg_name().is_none() && quoted_map(&t).len() > 14).then_some(t)
+        (!t.contains(MARK) && self.cfg_name().is_none() && alien_vars(&t) > 14).then_some(t)
     }
 
     /// Пункты выбора, чьи параметры файл уже содержит целиком и с теми же значениями: заново включать их не надо.
@@ -1806,6 +1824,17 @@ impl Engine {
         }
     }
 
+    /// EMVASU cfg встал. Автору (в профиле "owner": true) это его же настройки: ни чужого конфига, ни «Вернуть моё».
+    pub fn own_cfg_done(&mut self, mine: Value) {
+        if self.state["owner"] != true {
+            return self.keep_snapshot(mine);
+        }
+        self.state["cfg"] = Value::Null;
+        self.state["before_cfg"] = Value::Null;
+        let _ = fs::remove_file(self.mine_path());
+        self.save();
+    }
+
     pub fn has_snapshot(&self) -> bool {
         self.state.get("before_cfg").is_some_and(Value::is_object)
     }
@@ -1853,7 +1882,7 @@ impl Engine {
     fn cfg_back(&mut self) -> R<Vec<(String, Value)>> {
         let mine = self.mine_path();
         if !Path::new(&mine).is_file() {
-            return Err("Копия вашего gameinfo.gi не найдена. «Сбросить» вернёт файл к состоянию до приложения.".into());
+            return Err("Копия вашего gameinfo.gi не найдена. «Сбросить» поставит чистый файл Deadlock.".into());
         }
         fs::copy(&mine, &self.gi).map_err(|e| e.to_string())?;
         let mut prior = self.cfg_off();
@@ -1877,6 +1906,29 @@ impl Engine {
     /// Текущее значение из video.txt игры (первый найденный файл).
     pub fn video_value(&self, key: &str) -> Option<String> {
         self.video_files().iter().find_map(|p| video_get(&fs::read_to_string(p).ok()?, key))
+    }
+
+    /// Свои gameinfo.gi и video.txt одним zip, по папкам игры.
+    pub fn export_cfg(&self, to: &Path) -> R<()> {
+        use std::io::Write;
+        const README: &str = "1. Закройте Deadlock и сохраните свои файлы.\r\n2. Скопируйте папку citadel в steamapps/common/Deadlock/game с заменой.\r\nvideo.txt хранит разрешение и видеокарту: проверьте настройки графики.\r\n\r\n1. Close Deadlock and back up your files.\r\n2. Copy the citadel folder into steamapps/common/Deadlock/game, replacing files.\r\nvideo.txt carries the resolution and GPU: check the video settings.\r\n";
+        let mut files = vec![("citadel/gameinfo.gi", self.gi.clone())];
+        if let Some(v) = self.video_files().into_iter().next() {
+            files.push(("citadel/cfg/video.txt", v));
+        }
+        let r = (|| -> std::io::Result<()> {
+            // сначала читаем: если файла нет, архив по выбранному пути не трогаем
+            let data = files.iter().map(|(n, p)| Ok((*n, fs::read(p)?))).collect::<std::io::Result<Vec<_>>>()?;
+            let mut w = zip::ZipWriter::new(fs::File::create(to)?);
+            let o = zip::write::SimpleFileOptions::default().compression_method(zip::CompressionMethod::Deflated);
+            for (name, bytes) in std::iter::once(("README.txt", README.as_bytes().to_vec())).chain(data) {
+                w.start_file(name, o)?;
+                w.write_all(&bytes)?;
+            }
+            w.finish()?;
+            Ok(())
+        })();
+        r.map_err(|e| e.to_string())
     }
 
     fn video_files(&self) -> Vec<String> {
@@ -1923,6 +1975,19 @@ impl Engine {
             && fs::read_to_string(&self.gi).is_ok_and(|t| !t.contains(MARK) || owned.keys().any(|s| !Path::new(&self.slot_path(s.parse().unwrap_or(0))).is_file()))
     }
 
+    /// Сброс gameinfo.gi до файла игры.
+    fn gi_reset(&self, log: Log) -> R<()> {
+        let read = |p: &str| fs::read_to_string(p).ok().filter(|t| stock_gi(t));
+        if read(&self.gi).is_none() {
+            // своя копия новее вшитой: она снята с игры при последнем обновлении.
+            // shortcut: вшитый файл от сборки игры 6965, менять при выпуске, если игра сменила gameinfo.gi
+            let t = read(&format!("{}.mylock-bak", self.gi)).or_else(|| read(&format!("{}/gameinfo_stock.gi", lib()))).ok_or("нет чистого gameinfo.gi: проверьте целостность файлов Deadlock в Steam")?;
+            fs::write(&self.gi, t).map_err(|e| e.to_string())?;
+        }
+        log("gameinfo.gi теперь чистый, как от Deadlock".into());
+        Ok(())
+    }
+
     pub fn remove_all(&mut self, log: Log) -> R<()> {
         if game_running() {
             return Err("Deadlock запущен. Закройте игру.".into());
@@ -1937,11 +2002,7 @@ impl Engine {
             }
         }
         self.state["owned"] = json!({});
-        let bk = format!("{}.mylock-bak", self.gi);
-        if Path::new(&bk).is_file() {
-            fs::copy(&bk, &self.gi).map_err(|e| e.to_string())?;
-            log("gameinfo.gi возвращён к состоянию до приложения".into());
-        }
+        self.gi_reset(log)?;
         self.state["cfg"] = Value::Null;
         let _ = fs::remove_file(self.mine_path());
         self.save();
@@ -2770,8 +2831,33 @@ function HudppMuted(name) {
     })
 }
 
+/// Полоска HP на значках миникарты: вид и цвета (союзники, враги) из VASU+. Селекторы те же, что у цвета HUD++ по умолчанию,
+/// поэтому второй и третий цвет, выбранные в меню игры, перебивают их.
+fn ring_css(bar: &str, colors: [Option<[u8; 3]>; 2]) -> String {
+    let sel = |who: &str, id: &str| format!(".HudppRings .map_button.player{who}.HudppRing:not(.PlayerDead) #{id}");
+    let (fill, back) = (sel("", "HudppRingBar"), sel("", "HudppRingBack"));
+    let mut css = match bar {
+        "thin" => format!("\n{fill} {{ height: 2px; border: 0px solid #000000; }}\n{back} {{ height: 2px; }}"),
+        "thick" => format!("\n{fill}, {back} {{ height: 7px; }}"),
+        "round" => format!("\n{fill}, {back} {{ height: 7px; border-radius: 3px; }}"),
+        _ => format!("\n{fill}, {back} {{ height: 5px; }}"),
+    };
+    for (who, c) in ["", ".enemy"].iter().zip(colors) {
+        if let Some([r, g, b]) = c {
+            css += &format!("\n{} {{ background-color: #{r:02X}{g:02X}{b:02X}; }}", sel(who, "HudppRingBar"));
+        }
+    }
+    css
+}
+
 /// Вкладка «Миникарта»: упрощённая (HUD++) или обычная карта игры. Все стили упрощённой висят на классе HudppCleanMM.
-fn minimap_style(files: &mut vpk::Files, clean: bool) -> R<()> {
+fn minimap_style(files: &mut vpk::Files, clean: bool, bar: &str, colors: [Option<[u8; 3]>; 2]) -> R<()> {
+    let css = ring_css(bar, colors);
+    if !css.is_empty() {
+        let k = "panorama/styles/hud_minimap.vcss_c";
+        let d = style_patch(files.get(k).ok_or("в HUD++ нет стиля hud_minimap")?, &css)?;
+        files.insert(k.into(), d);
+    }
     let mut script = |name: &str, f: &dyn Fn(String) -> R<String>| -> R<()> {
         let k = format!("panorama/scripts/{name}.vjs_c");
         let d = vres::edit_data(files.get(&k).ok_or_else(|| format!("в HUD++ нет {name}"))?, f)?;
@@ -2783,6 +2869,13 @@ fn minimap_style(files: &mut vpk::Files, clean: bool) -> R<()> {
         swap(s, "var TOGGLES = {", "var TOGGLES = { mmClean: \"HudppCleanMM\",")
     })?;
     script("hudpp_menu", &|s| {
+        // первый квадратик цвета в меню игры = цвет из VASU+
+        let mut s = s;
+        for (key, old, c) in [("mmRingF", "#FFFFFF", colors[0]), ("mmRingE", "#FF0000", colors[1])] {
+            if let Some([r, g, b]) = c {
+                s = swap(s, &format!("[{{ {key}: 0 }}, \"{old}\"]"), &format!("[{{ {key}: 0 }}, \"#{r:02X}{g:02X}{b:02X}\"]"))?;
+            }
+        }
         let s = swap(s, "var RU = {", "var RU = { \"Map\": \"Карта\", \"Simplified\": \"Упрощённая\", \"Original\": \"Обычная\",")?;
         swap(s, "function minimapTab(parent) {", "function minimapTab(parent) {\n    choiceRow(section(parent, \"\"), { key: \"mmClean\", title: \"Map\", options: [[{ mmClean: true }, \"Simplified\"], [{ mmClean: false }, \"Original\"]] });")
     })
@@ -2851,6 +2944,22 @@ fn voice_menu(files: &mut vpk::Files, trig: &[(i64, bool)]) -> R<()> {
 }
 #[cfg(test)]
 mod t {
+    #[test]
+    fn export_cfg_zips_gameinfo_and_video() {
+        let d = std::env::temp_dir().join("vasu_export_cfg").to_string_lossy().replace('\\', "/");
+        fs::create_dir_all(format!("{d}/cfg")).unwrap();
+        fs::write(format!("{d}/gameinfo.gi"), "gi").unwrap();
+        fs::write(format!("{d}/cfg/video.txt"), "v").unwrap();
+        let e = Engine { state: json!({}), pack: Value::Null, game: None, steam: None, citadel: d.clone(), addons: d.clone(), gi: format!("{d}/gameinfo.gi"), store_dir: d.clone() };
+        let out = format!("{d}/out.zip");
+        e.export_cfg(Path::new(&out)).unwrap();
+        let z = zip::ZipArchive::new(fs::File::open(&out).unwrap()).unwrap();
+        let mut n: Vec<String> = z.file_names().map(|n| n.unwrap().into_owned()).collect();
+        n.sort();
+        assert_eq!(n, ["README.txt", "citadel/cfg/video.txt", "citadel/gameinfo.gi"]);
+        let _ = fs::remove_dir_all(d);
+    }
+
     use super::*;
     #[test]
     fn aspect_css_is_whole() {
@@ -2896,7 +3005,8 @@ mod t {
         let hud = vres::blocks(&files["panorama/styles/hud.vcss_c"]).into_iter().find(|(k, _)| k == "DATA").unwrap().1;
         assert!(String::from_utf8_lossy(&hud).contains(".HudppKS50 #KillStreakText"), "в hud.vcss_c нет стилей килстрика");
         camera_tab(&mut files, 1.75, 1.35, true).unwrap();
-        minimap_style(&mut files, false).unwrap();
+        minimap_style(&mut files, false, "thin", [Some([1, 2, 3]), None]).unwrap();
+        assert!(String::from_utf8_lossy(&files["panorama/styles/hud_minimap.vcss_c"]).contains("#010203"));
         aspect_fix(&mut files, &std::env::var("VASU_TEST_GAME").unwrap());
         for k in ["hud", "hud_quickbuy", "citadel_hud_hero_shop"] {
             let d = vres::blocks(&files[&format!("panorama/styles/{k}.vcss_c")]).into_iter().find(|(k, _)| k == "DATA").unwrap().1;
@@ -2912,6 +3022,15 @@ mod t {
             let d = vres::blocks(&files[&format!("panorama/scripts/{name}.vjs_c")]).into_iter().find(|(k, _)| k == "DATA").unwrap().1;
             std::fs::write(format!("{out}/{name}.js"), &d[6..]).unwrap();
         }
+    }
+#[test]
+    fn ring_css_looks() {
+        // последняя высота в стиле = подложка, то есть вся полоска; в самом HUD++ она 4px
+        let h = |bar: &str| ring_css(bar, [None, None]).rsplit("height: ").next().unwrap().split("px").next().unwrap().to_string();
+        assert_eq!(["thin", "std", "thick", "round"].map(h), ["2", "5", "7", "7"]);
+        let css = ring_css("thin", [None, Some([255, 224, 0])]);
+        assert!(css.contains(".player.enemy.HudppRing:not(.PlayerDead) #HudppRingBar { background-color: #FFE000; }"));
+        assert_eq!(css.matches("background-color").count(), 1);
     }
 #[test]
     fn menu_patch_updates_crc() {
@@ -3062,6 +3181,40 @@ mod t {
         assert!(fs::read_to_string(&gi).unwrap() == mine && e.cfg_name().is_none());
         assert_eq!(fs::read_to_string(&video).unwrap(), "mine");
         assert_eq!(e.take_snapshot().unwrap(), None);
+        // автору «Вернуть моё» не нужно, остальным остаётся
+        for owner in [false, true] {
+            e.state["owner"] = owner.into();
+            let mine = e.snapshot(&sel);
+            e.cfg_put(theirs, "EMVASU cfg", &sel, json!([])).unwrap();
+            e.own_cfg_done(mine);
+            assert_eq!((e.has_snapshot(), e.cfg_name().is_some()), (!owner, !owner));
+        }
+        fs::remove_dir_all(&d).unwrap();
+    }
+    #[test]
+    fn reset_gives_stock_gameinfo() {
+        init_paths();
+        let d = std::env::temp_dir().join(format!("vasu-reset-{}", std::process::id()));
+        fs::create_dir_all(&d).unwrap();
+        let d = slash(&d);
+        let gi = format!("{d}/gameinfo.gi");
+        let mut e = Engine { state: json!({}), pack: Value::Null, game: None, steam: None, citadel: d.clone(), addons: d.clone(), gi: gi.clone(), store_dir: d.clone() };
+        let stock = "ConVars\n{\n}\n";
+        let ours = format!("ConVars\n{{\n{MARK}\n}}\n");
+        fs::write(format!("{gi}.mylock-bak"), stock).unwrap();
+        fs::write(&gi, &ours).unwrap();
+        e.gi_reset(&|_| {}).unwrap();
+        assert_eq!(fs::read_to_string(&gi).unwrap(), stock);
+        // в копии чужие правки: ставится вшитый файл игры
+        if let Ok(own) = fs::read_to_string(format!("{}/gameinfo_stock.gi", lib())) {
+            assert!(stock_gi(&own));
+            fs::write(&gi, &own).unwrap();
+            assert!(e.gi_foreign().is_none(), "чистый файл после сброса не чужой");
+            fs::write(format!("{gi}.mylock-bak"), "ConVars\n{\n}\nGame citadel/addons\n").unwrap();
+            fs::write(&gi, &ours).unwrap();
+            e.gi_reset(&|_| {}).unwrap();
+            assert_eq!(fs::read_to_string(&gi).unwrap(), own);
+        }
         fs::remove_dir_all(&d).unwrap();
     }
     #[test]
