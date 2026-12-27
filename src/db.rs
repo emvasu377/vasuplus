@@ -288,8 +288,9 @@ fn download(m: &mut Main, kind: String, rid: i64, name: String, mut rest: Vec<br
                     if !rest.is_empty() {
                         download(m, kind, rid, name, rest, done);
                     } else {
+                        let own = done.iter().fold(false, |own, id| crate::solo::item_on(m, id, None) || own);
                         warn_problems(m, &done);
-                        m.apply_mods();
+                        crate::solo::apply(m, own);
                     }
                 }
             }
@@ -1370,7 +1371,7 @@ fn pick_window(m: &mut Main, ctx: &egui::Context) {
 const EMVASU: &[&str] = &["EMVASU outlines", "VASU+ Hit Flash"];
 
 fn in_emvasu(e: &Value) -> bool {
-    EMVASU.contains(&mods::s(e, "name")) || engine::BUNDLED.iter().any(|b| b.1 == mods::s(e, "gb"))
+    mods::is_akella(e) || EMVASU.contains(&mods::s(e, "name")) || engine::BUNDLED.iter().any(|b| b.1 == mods::s(e, "gb"))
 }
 
 enum Entry {
@@ -1385,6 +1386,9 @@ fn group_title(items: &[Value]) -> String {
 }
 
 fn item_images(e: &Value) -> Vec<String> {
+    if mods::is_akella(e) {
+        return vec![format!("{}/vin_akella/Cover.jpg",engine::lib())];
+    }
     let lib = engine::lib();
     let mut imgs: Vec<String> = e["images"].as_array().map(|a| a.iter().filter_map(Value::as_str).map(|f| format!("{lib}/modimg/{f}")).filter(|p| std::path::Path::new(p).is_file()).collect()).unwrap_or_default();
     if let Some(sh) = e["shot"].as_str() {
@@ -1418,7 +1422,7 @@ fn tile(ui: &mut Ui, w: f32, img: Option<&str>, title: &str, text: &str, tag: &s
     let inner = egui::Rect::from_min_max(pic.left_bottom(), rect.max).shrink2(Vec2::new(10.0, 6.0));
     let mut c = ui.new_child(egui::UiBuilder::new().max_rect(inner).layout(Layout::top_down(Align::Min)));
     c.set_clip_rect(inner.intersect(ui.clip_rect()));
-    let (mut newv, mut trash, mut over) = (None, false, false);
+    let (mut newv, mut trash) = (None, false);
     c.add(egui::Label::new(tb(title, 15.0, TXT)).truncate());
     c.add(egui::Label::new(t(text.replace('\n', " "), 12.5, MUT)).truncate());
     c.add_space(4.0);
@@ -1431,12 +1435,10 @@ fn tile(ui: &mut Ui, w: f32, img: Option<&str>, title: &str, text: &str, tag: &s
             if del {
                 trash = pill_btn(ui, "🗑", CARD2, BAD, 13.0, Vec2::new(7.0, 3.0)).on_hover_text(crate::i18n::tr("Удалить мод")).clicked();
             }
-            // длинная метка наезжала на тумблер: не влезает в строку, ставим на картинку
+            // длинная метка в строку не влезает: её видно внутри, на странице мода
             let text = egui::WidgetText::from(tb(tag, 12.0, TXT)).into_galley(ui, Some(egui::TextWrapMode::Extend), f32::INFINITY, egui::FontSelection::Default);
             if text.size().x + 16.0 <= ui.available_width() {
                 badge(ui, tag, "acc");
-            } else {
-                over = true;
             }
             // остаток строки: длинный статус обрезается, а не наезжает на метку
             ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
@@ -1447,12 +1449,21 @@ fn tile(ui: &mut Ui, w: f32, img: Option<&str>, title: &str, text: &str, tag: &s
             });
         });
     });
-    if over {
-        let mut o = ui.new_child(egui::UiBuilder::new().max_rect(pic.shrink(6.0)).layout(Layout::bottom_up(Align::Min)));
-        badge(&mut o, tag, "acc");
-    }
     (resp.clicked() && !trash, newv, trash)
 }
+/// Встроенный мод: название, что он делает, что меняет.
+fn own_info(k: &str) -> (&'static str, &'static str, &'static str) {
+    match k {
+        "vin" => ("Виндикта", "Скин Makiatto, винтовка Izanagi's Burden, звуки выстрелов, перезарядки и ульты, прицел.", "Скин + звук + HUD"),
+        "haze" => ("Хейза", "Скин и озвучка Kafka (Honkai Star Rail).", "Скин + звук"),
+        "venator" => ("Венатор", "Скин Viscount Quinn, Vampire Venator.", "Скин"),
+        "violet" => ("Виолет", "Tiger Slide Brush: тигр вместо кисти в скольжении.", "Скин"),
+        "snow" => ("No Snowfall", "Убирает падающий снег. Снег на земле остаётся.", "Эффект"),
+        "theme" => ("Custom HUD colors", "Свои цвета патронов, дуг стамины и кругов способностей. По умолчанию мягкие розовые.", "HUD"),
+        _ => ("Голосовые напоминания", "Голос заранее говорит, что скоро появится на карте. Озвучка Deadlock for Dummies.", "Звук"),
+    }
+}
+
 fn own_image(k: &str) -> Option<String> {
     let f = match k { "vin" => "iz_0.jpg", "haze" => "hz_0.jpg", "venator" => "vn_0.jpg", "violet" => "vt_0.jpg", "snow" => "sn_0.jpg", "theme" => "theme_1.png", _ => return None };
     Some(format!("{}/modimg/{f}", engine::lib())).filter(|p| std::path::Path::new(p).is_file())
@@ -1492,7 +1503,7 @@ pub fn my_tiles(m: &mut Main, ui: &mut Ui, emv: bool) {
             }
             entries.push(Entry::Group(g, vec![e.clone()]));
         } else {
-            entries.push(Entry::Item(e.clone()));
+            if mods::is_akella(e) {entries.insert(0,Entry::Item(e.clone()));} else {entries.push(Entry::Item(e.clone()));}
         }
     }
     let cols = ((ui.available_width() / 220.0) as usize).max(1);
@@ -1507,14 +1518,15 @@ pub fn my_tiles(m: &mut Main, ui: &mut Ui, emv: bool) {
         for (i, en) in entries.iter().enumerate() {
             match en {
                 Entry::Own(k) => {
-                    let (title, text, badge, on) = match *k {
-                        "vin" => ("Виндикта", "Скин Makiatto, винтовка Izanagi's Burden, звуки выстрелов, перезарядки и ульты, прицел.", "Скин + звук + HUD", m.s("vin") != "off"),
-                        "haze" => ("Хейза", "Скин и озвучка Kafka (Honkai Star Rail).", "Скин + звук", m.b("mod.haze") || m.b("mod.haze.voice")),
-                        "venator" => ("Венатор", "Скин Viscount Quinn, Vampire Venator.", "Скин", m.b("mod.venator")),
-                        "violet" => ("Виолет", "Tiger Slide Brush: тигр вместо кисти в скольжении.", "Скин", m.b("mod.violet")),
-                        "snow" => ("No Snowfall", "Убирает падающий снег. Снег на земле остаётся.", "Эффект", m.b("snow.off")),
-                        "theme" => ("Custom HUD colors", "Свои цвета патронов, дуг стамины и кругов способностей. По умолчанию мягкие розовые.", "HUD", m.b("theme")),
-                        _ => ("Голосовые напоминания", "Голос заранее говорит, что скоро появится на карте. Озвучка Deadlock for Dummies.", "Звук", m.b("voice")),
+                    let (title, text, badge) = own_info(k);
+                    let on = match *k {
+                        "vin" => m.s("vin") != "off",
+                        "haze" => m.b("mod.haze") || m.b("mod.haze.voice"),
+                        "venator" => m.b("mod.venator"),
+                        "violet" => m.b("mod.violet"),
+                        "snow" => m.b("snow.off"),
+                        "theme" => m.b("theme"),
+                        _ => m.b("voice"),
                     };
                     let img = own_image(k);
                     let missing = skip.iter().any(|s| s == k);
@@ -1620,6 +1632,10 @@ pub fn my_tiles(m: &mut Main, ui: &mut Ui, emv: bool) {
 
 /// Включить или выключить мод (в группе включённым остаётся один) и сразу применить.
 fn set_item(m: &mut Main, id: &str, on: bool) {
+    if m.eng.items().iter().any(|e| mods::is_akella(e) && mods::s(e,"id")==id) {
+        crate::akella::update(m,on,None);
+        return;
+    }
     let group = m.eng.items().iter().find(|o| mods::s(o, "id") == id).map(|o| mods::s(o, "group").to_string()).unwrap_or_default();
     for o in m.eng.items_mut() {
         if mods::s(o, "id") == id {
@@ -1636,7 +1652,8 @@ fn set_item(m: &mut Main, id: &str, on: bool) {
             o["enabled"] = false.into();
         }
     }
-    m.apply_mods();
+    let own = on && crate::solo::item_on(m, id, None);
+    crate::solo::apply(m, own);
 }
 
 /// Строка мода в окне: тумблер, части, предупреждения, удаление.
@@ -1691,9 +1708,10 @@ fn item_controls(m: &mut Main, ui: &mut Ui, e: &Value, with_name: bool) {
             if !o["parts"].is_object() {
                 o["parts"] = serde_json::json!({});
             }
-            o["parts"][k] = v.into();
+            o["parts"][k.as_str()] = v.into();
         }
-        m.apply_mods();
+        let own = v && crate::solo::item_on(m, &id, Some(&k));
+        crate::solo::apply(m, own);
     }
     if delete {
         delete_items(m, &[id]);
@@ -1723,7 +1741,7 @@ pub fn detail_view(m: &mut Main, ui: &mut Ui) {
     };
     if key.starts_with("own:") {
         builtin = true;
-        title = match &key[4..] { "vin" => "Виндикта", "theme" => "Custom HUD colors", "haze" => "Хейза", "venator" => "Венатор", "violet" => "Виолет", "snow" => "No Snowfall", _ => "Голосовые напоминания" }.into();
+        title = own_info(&key[4..]).0.into();
     } else if let Some(f) = items.first() {
         title = if key.starts_with("grp:") { group_title(&items) } else { mods::s(f, "name").to_string() };
     } else {
@@ -1742,9 +1760,13 @@ pub fn detail_view(m: &mut Main, ui: &mut Ui) {
             egui::ScrollArea::vertical().id_salt(&key).auto_shrink([false, false]).show(ui, |ui| {
                 ui.set_width(ui.available_width() - 20.0);
                 let cover = if builtin { own_image(&key[4..]) } else { item_images(&items[0]).into_iter().next() };
-                let sub = if builtin { "EMVASU mods" } else { mods::s(&items[0], "kind") };
-                hero(ui, cover.as_deref(), &title, if key == "own:snow" { "Эффект" } else { sub });
+                let (note, sub) = if builtin { let i = own_info(&key[4..]); (i.1, i.2) } else { (mods::s(&items[0], "note"), mods::s(&items[0], "kind")) };
+                hero(ui, cover.as_deref(), &title, sub);
                 ui.add_space(8.0);
+                if !note.is_empty() {
+                    ui.add(egui::Label::new(t(note, 14.0, TXT)).wrap());
+                    ui.add_space(8.0);
+                }
                 if builtin {
                     match &key[4..] {
                         "vin" => crate::tabs::vin_cards(m, ui),
@@ -1755,14 +1777,13 @@ pub fn detail_view(m: &mut Main, ui: &mut Ui) {
                     }
                     return;
                 }
+                if mods::is_akella(&items[0]) {
+                    crate::akella::page(m,ui,&items[0]);
+                    return;
+                }
                 let imgs = item_images(&items[0]);
                 if !imgs.is_empty() {
                     m.pictures(ui, imgs);
-                    ui.add_space(8.0);
-                }
-                let note = mods::s(&items[0], "note");
-                if !note.is_empty() {
-                    ui.add(egui::Label::new(t(note, 13.5, MUT)).wrap());
                     ui.add_space(8.0);
                 }
                 let grp = key.starts_with("grp:");

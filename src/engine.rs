@@ -91,7 +91,7 @@ pub fn lib_current() -> bool {
 
 /// моды, которые можно не ставить: id, подпись, МБ, начала имён файлов в lib
 pub const PARTS: &[(&str, &str, u32, &[&str])] = &[
-    ("vin", "Виндикта: скины, звуки выстрелов, прицелы", 322, &["vin_"]),
+    ("vin", "Виндикта: скины, звуки выстрелов, прицелы", 378, &["vin_"]),
     ("haze", "Хейза (Kafka): скин и озвучка", 62, &["haze_"]),
     ("venator", "Венатор (Viscount Quinn): скин", 114, &["venator"]),
     ("violet", "Виолет (Tiger Slide Brush)", 17, &["violet"]),
@@ -379,7 +379,7 @@ pub fn off_sel() -> Sel {
 
 pub fn default_sel() -> Sel {
     let mut s: Sel = serde_json::from_value(json!({"hud": "hidden", "hud.mode": "min", "fov": 2.40, "fov.auto": false, "particles": "reduced", "theme": true,
-        "hpbar": "rect", "vin": "burden", "vin.skin": "makiatto", "vin.fire": "izanagi", "vin.reload": true, "vin.ult": true, "vin.scope": "cross",
+        "hpbar": "rect", "vin": "burden", "vin.skin": "makiatto", "vin.fire": "izanagi", "vin.reload": true, "vin.ult": true, "vin.aim": true, "vin.scope": "cross",
         "vin.zoom": 1.35, "vin.zoom.std": false, "mod.haze": false, "mod.haze.voice": false, "mod.venator": false, "mod.violet": false, "snow.off": false, "snow.ground": false, "fog.off": true,
         "voice": true, "voice.lead": 20, "gfx.scale": 100, "gfx.preset": "Минимум, но не плоско", "phys.props": true, "keep.rugs": true, "keep.tex": true, "view.dist": 7000, "dmg.size": 100, "dmg.still": false,
         "mm.bar": "std", "theme.abil": PINK_HEX, "theme.stam": PINK_HEX, "theme.ammo": PINK_HEX, "theme.points": PINK_HEX})).unwrap();
@@ -429,6 +429,25 @@ pub fn exclude(sel: &mut Sel, key: &str) -> Option<&'static str> {
 }
 
 /// Признаки, которые считаются из подробных выборов.
+/// До 1.5.6 звук прицеливания шёл вместе с ультой: в старых записях берём его оттуда.
+pub fn split_aim(s: &mut Sel) {
+    if let (Some(u), None) = (s.get("vin.ult").cloned(), s.get("vin.aim")) {
+        s.insert("vin.aim".into(), u);
+    }
+}
+
+#[test]
+fn old_choice_keeps_aim_sound() {
+    for ult in [true, false] {
+        let mut s: Sel = serde_json::from_value(json!({"vin.ult": ult})).unwrap();
+        split_aim(&mut s);
+        assert_eq!(s["vin.aim"], ult);
+        s.insert("vin.aim".into(), (!ult).into());
+        split_aim(&mut s);
+        assert_eq!(s["vin.aim"], !ult);
+    }
+}
+
 pub fn derive(s: &mut Sel) {
     let p = catalog::PGROUPS.iter().any(|g| b(s, &format!("part.{}", g.0)));
     let c = catalog::HEROES.iter().any(|h| b(s, &format!("cloth.{}", h.0)));
@@ -1005,8 +1024,32 @@ impl Engine {
                 }
             }
         }
+        self.seed_akella(&mut seeded);
         self.state["seeded"] = json!(seeded);
         self.save();
+    }
+
+    /// AKella Vindicta: части, образцы звуков и подписи лежат рядом с модом в lib. Удалённая сама не возвращается.
+    fn seed_akella(&mut self, seeded: &mut Vec<String>) {
+        let src = format!("{}/vin_akella.vpk", lib());
+        let Some(meta) = fs::read(format!("{}/vin_akella/mod.json", lib())).ok().and_then(|t| serde_json::from_slice::<Map<String, Value>>(&t).ok()) else { return };
+        let (addons, owned, store) = (self.addons.clone(), self.owned(), self.store());
+        if let Some(e) = self.items_mut().iter_mut().find(|e| mods::is_akella(e)) {
+            for k in ["note", "kind", "samples", "captions"] {
+                e[k] = meta[k].clone();
+            }
+        } else if seeded.iter().any(|s| s == "akella") || !Path::new(&src).is_file() {
+            return;
+        } else if store.add_vpk(self.items_mut(), &src, "AKella Vindicta", &addons, &owned, false, "").is_ok() {
+            if let Some(e) = self.items_mut().last_mut().and_then(Value::as_object_mut) {
+                e.extend(meta);
+            }
+        } else {
+            return;
+        }
+        if !seeded.iter().any(|s| s == "akella") {
+            seeded.push("akella".into());
+        }
     }
 
     pub fn set_game(&mut self, g: Option<String>, steam: Option<String>) {
@@ -1115,6 +1158,19 @@ impl Engine {
     pub fn plan<'a>(&'a self, sel: &'a Sel, prog: Prog<'a>) -> BTreeMap<i64, (String, Build<'a>, String)> {
         let mut items: BTreeMap<i64, (String, Build<'a>, String)> = BTreeMap::new();
         let lib = lib();
+        // Lower numbered paks win in Source 2. Reserve only paths that are
+        // actually enabled and survive the custom mod conflict filter.
+        let mut akella = std::collections::BTreeSet::new();
+        if let Some(e) = self.items().iter().find(|e| mods::is_akella(e) && mods::enabled(e)) {
+            let dropped = self.store().dropped(self.items(), e, self.autofix());
+            akella = self.store().kept(e).difference(&dropped).cloned().collect();
+        }
+        let akella_skin = akella.contains("models/heroes_staging/hornet_v3/hornet.vmdl_c");
+        let akella_scope = akella.contains(crate::akella::SCOPE_FILES[2]);
+        let akella_key = |prefix: &str| -> String {
+            let paths: Vec<_> = akella.iter().filter(|k| k.starts_with(prefix)).cloned().collect();
+            if paths.is_empty() { String::new() } else { format!("|akella-{:x}", crc32fast::hash(paths.join("\n").as_bytes())) }
+        };
         let hudfile = match st(sel, "hud") { "cumulative" | "hidden" | "vanilla" => Some("hud.vpk"), _ => None };
         let theme = b(sel, "theme");
         let voice = b(sel, "voice") && hudfile.is_some();
@@ -1137,7 +1193,7 @@ impl Engine {
             let cols: [[u8; 3]; 4] = THEME_COLORS.map(|(k, ..)| rgb(st(sel, k)));
             // пустая настройка = как в игре
             let stat: [Option<[u8; 3]>; 6] = STAT_COLORS.map(|s| Some(st(sel, &format!("col.{}", s.1))).filter(|v| !v.is_empty()).map(rgb));
-            let vin = st(sel, "vin") != "off" && !(b(sel, "vin.zoom.std") && st(sel, "vin.scope") == "std");
+            let vin = !akella_scope && st(sel, "vin") != "off" && !(b(sel, "vin.zoom.std") && st(sel, "vin.scope") == "std");
             let fov = if b(sel, "fov.auto") { 1.75 } else { f(sel, "fov").max(1.75) };
             let zoom = if b(sel, "vin.zoom.std") { 3.5 } else { f(sel, "vin.zoom") };
             let key = format!("hud40|{orb:?}|{stat:?}|{hidden:?}|{mmclean}|{mmbar}|{mmcol:?}|{vin}|{fov}|{zoom}|{cols:?}|{game_stamp:?}|{ru}|{mode}|{size}|{still}|{}|{crc}|{theme}|{voice}|{:?}|{lead}|{:?}|{}", hudfile.unwrap_or("None"), if voice { trig.clone() } else { vec![] }, want,
@@ -1205,9 +1261,11 @@ impl Engine {
             if id == "particles" {
                 let Some(pak) = by_id(arr(o, "choice"), st(sel, "particles")).map(|c| vs(c, "pak").to_string()) else { continue };
                 let on: Vec<&'static str> = catalog::PGROUPS.iter().filter(|g| b(sel, &format!("part.{}", g.0))).map(|g| g.0).collect();
-                let key = format!("part|{pak}|{}|{:?}", self.part0(&pak)["crc"], on);
+                let key = format!("part|{pak}|{}|{:?}{}{}", self.part0(&pak)["crc"], on, akella_key("particles/"), akella_key("models/")+&akella_key("materials/"));
+                let reserved = akella.clone();
                 let n = self.num(&pak);
                 items.insert(n, (key, Box::new(move |dst: &str| self.build_filtered(dst, &pak, &|k: &str| {
+                    if reserved.contains(k) { return false; }
                     if k.starts_with("particles/") || k.starts_with("models/") { on.contains(&catalog::pgroup(k)) } else { true }
                 }, prog)), title));
                 continue;
@@ -1257,16 +1315,19 @@ impl Engine {
         if voice {
             items.insert(SLOT_VOICE, (format!("lib|{}", self.libsig(&["voice_audio.vpk"])), copy("voice_audio.vpk"), "озвучка таймеров".into()));
         }
+        let aim=bd(sel,"vin.aim",b(sel,"vin.ult"));
+        let ult=b(sel,"vin.ult");
         match st(sel, "vin") {
+            "old" if akella_skin || akella_scope => {}
             "old" => {
                 items.insert(SLOT_VIN, (format!("lib|{}", self.libsig(&["vin_old.vpk"])), copy("vin_old.vpk"), "Виндикта: Makiatto + JU + M4A1-S".into()));
             }
             "burden" => {
-                let scope = st(sel, "vin.scope").to_string();
-                let zoom = if b(sel, "vin.zoom.std") { None } else { Some(f(sel, "vin.zoom")) };
+                let scope = if akella_scope { "std" } else { st(sel, "vin.scope") }.to_string();
+                let zoom = if akella_scope || b(sel, "vin.zoom.std") { None } else { Some(f(sel, "vin.zoom")) };
                 let mut names: Vec<String> = vec!["vin_core.vpk".into()];
                 for g in ["reload", "ult"] {
-                    names.push(format!("vin_{g}_{}.vpk", if b(sel, &format!("vin.{g}")) { "izanagi" } else { "alt" }));
+                    names.push(format!("vin_{g}_{}.vpk", if b(sel, &format!("vin.{g}")) || (g=="ult" && aim) { "izanagi" } else { "alt" }));
                 }
                 if scope != "std" {
                     names.push(if scope == "cross" { "vin_scope_izanagi.vpk" } else { "vin_scope_alt.vpk" }.into());
@@ -1275,11 +1336,12 @@ impl Engine {
                 if fire != "std" {
                     names.push(if fire == "izanagi" { "vin_fire_izanagi.vpk" } else { "vin_fire_alt.vpk" }.into());
                 }
-                let skin = st(sel, "vin.skin").to_string();
-                if !(skin == "std" && zoom.is_none() && scope == "std" && fire == "std" && !b(sel, "vin.reload") && !b(sel, "vin.ult")) {
+                let skin = if akella_skin { "std" } else { st(sel, "vin.skin") }.to_string();
+                if !(skin == "std" && zoom.is_none() && scope == "std" && fire == "std" && !b(sel, "vin.reload") && !ult && !aim) {
                     let nr: Vec<&str> = names.iter().map(String::as_str).collect();
                     let zs = zoom.map(|z| format!("{z}")).unwrap_or("None".into());
-                    let key = format!("lib|{}|{skin}|{zs}|live", self.libsig(&nr));
+                    let key = format!("lib|{}|{skin}|{zs}|live|{aim}|{ult}{}", self.libsig(&nr), akella_key("sounds/"));
+                    let reserved = akella.clone();
                     let label = format!("Виндикта: Burden{}", if skin == "std" { " (стандартный скин)" } else { " + Makiatto" });
                     let lib = lib.clone();
                     items.insert(SLOT_VIN, (key, Box::new(move |dst: &str| {
@@ -1291,6 +1353,9 @@ impl Engine {
                         if skin == "std" {
                             files.retain(|k, _| hud_scope.iter().any(|p| k.starts_with(p)) || k.starts_with("sounds/") || k.starts_with("panorama/images/hud/crosshair/"));
                         }
+                        files.retain(|k, _| !reserved.contains(k)
+                            && (aim || !k.contains("/vindicta_assassinate_scope_"))
+                            && (ult || !k.contains("/vindicta_assassinate_fire_")));
                         let fov = "panorama/scripts/vindicta_scope_fov/vindicta_scope_fov.vjs_c";
                         if zoom.is_none() && scope == "std" {
                             files.retain(|k, _| !hud_scope.iter().any(|p| k.starts_with(p)));
@@ -1315,6 +1380,9 @@ impl Engine {
             let key = if ru { format!("{key}|ru5") } else { key };
             let own = hudfile.is_some();
             let mut key = format!("{key}|sp2-{own}"); // чтобы «Применить» переписал уже стоящие паки
+            if let Some(id)=crate::akella::scope(&e) {
+                key.push_str(&format!("|{}", self.libsig(&[&format!("vin_akella/{id}.vpk")])));
+            }
             // Hit Flash собирается из файла данных игры: после её обновления или смены цвета пересобирается
             let flash = (name == HIT_FLASH).then(|| {
                 let color = Some(st(sel, "col.flash")).filter(|v| !v.is_empty()).map_or([255; 3], rgb);

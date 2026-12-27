@@ -1,4 +1,6 @@
 #![cfg_attr(not(test), windows_subsystem = "windows")]
+mod akella;
+mod solo;
 mod app;
 mod audio;
 mod bench;

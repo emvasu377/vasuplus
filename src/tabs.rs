@@ -817,11 +817,11 @@ pub fn vin_cards(m: &mut Main, ui: &mut Ui) {
     heading(ui, "Виндикта", "Только один вариант за раз: файл pak11");
     m.card(ui, Card::new("Скин и оружие", "Burden: скин Makiatto, винтовка Izanagi's Burden, прицел ульты Izanagi, выстрелы и перезарядка по вашему выбору ниже. \
 Старый: Makiatto, прицел JU Scope, выстрелы M4A1-S. Выкл: Виндикта как в игре."), None, |m, ui, r| {
-        if r { m.seg_key(ui, "vin", &[("off", "Выкл"), ("burden", "Burden"), ("old", "Старый")]) } else { m.shots(ui, "iz") }
+        if r { m.seg_key(ui, "vin", &[("off", "Выкл"), ("burden", "Burden"), ("old", "Старый")]) } else { m.pictures(ui,vec![format!("{}/modimg/iz_1.jpg",engine::lib())]) }
     });
     m.card(ui, Card::new("Скин Виндикты", "Makiatto: новая внешность героя вместе с винтовкой Izanagi's Burden (оружие сделано внутри этой модели). \
 Стандартная: оригинальная Виндикта и её оружие из игры, звуки и прицел ниже остаются. Работает в режиме Burden; «Старый» всегда с Makiatto."), None, |m, ui, r| {
-        if r { m.seg_key(ui, "vin.skin", &[("makiatto", "Makiatto"), ("std", "Стандартная")]) } else { m.shots(ui, "mk") }
+        if r { m.seg_key(ui, "vin.skin", &[("makiatto", "Makiatto"), ("std", "Стандартная")]) } else { m.pictures(ui,vec![format!("{}/modimg/mk_2.jpg",engine::lib())]) }
     });
     crate::db::own_block(m, ui, "vin");
     m.card(ui, Card::new("Выстрелы", "Звук обычной стрельбы. Izanagi: выстрел винтовки Izanagi's Burden. M4A1-S: выстрел M4A1-S. Стандарт: оригинальный звук Виндикты из игры. \
@@ -837,11 +837,12 @@ pub fn vin_cards(m: &mut Main, ui: &mut Ui) {
         Some("vin.reload"), |m, ui, r| if !r { m.listen(ui, &[("Izanagi", Some("vin_reload_izanagi.vpk"), rl.clone()), ("Стандарт", None, rl.clone())]) });
     let a = "sounds/abilities/hornet/";
     let (ult, sc) = (format!("{a}vindicta_assassinate_fire_01.vsnd_c"), format!("{a}vindicta_assassinate_scope_in.vsnd_c"));
-    m.card(ui, Card::new("Звуки ульты и прицеливания Izanagi", "Выстрел ультимейта, звук наведения и выхода из прицела. Выключено: оригинальные звуки Виндикты."),
-        Some("vin.ult"), |m, ui, r| if !r {
-            m.listen(ui, &[("Выстрел ульты", Some("vin_ult_izanagi.vpk"), ult.clone()), ("Стандарт: выстрел", None, ult.clone()),
-                ("Наведение", Some("vin_ult_izanagi.vpk"), sc.clone()), ("Стандарт: наведение", None, sc.clone())]);
-        });
+    m.card(ui, Card::new("Ульта Izanagi", "Звук выстрела ульты."), Some("vin.ult"), |m,ui,r| if !r {
+        m.listen(ui,&[("Izanagi",Some("vin_ult_izanagi.vpk"),ult.clone()),("Стандарт",None,ult.clone())]);
+    });
+    m.card(ui, Card::new("Прицеливание Izanagi", "Звуки входа в прицел и выхода из него."), Some("vin.aim"), |m,ui,r| if !r {
+        m.listen(ui,&[("Izanagi",Some("vin_ult_izanagi.vpk"),sc.clone()),("Стандарт",None,sc.clone())]);
+    });
     let scopes = [("cross", "Перекрестие"), ("dot", "Точка"), ("std", "Как в игре")];
     m.card(ui, Card::new("Прицел ульты", "Перекрестие: тонкое перекрестие с разрывом в центре и красный круг 0.7 от прежнего размера. Красная точка: точка из Burden. \
 Как в игре: оригинальный прицел Виндикты. Зелёный круг готовности остаётся во всех вариантах."), None, |m, ui, r| {

@@ -194,6 +194,54 @@ fn part_on(e: &Value, part: &str) -> bool {
     e.get("parts").and_then(|p| p.get(part)).and_then(Value::as_bool).unwrap_or(true)
 }
 
+pub fn is_akella(e: &Value) -> bool {
+    s(e, "edition") == "emvasu.akella" && s(e, "hero") == "hornet"
+}
+
+/// Часть мода, к которой относится файл.
+pub fn part_key<'a>(e: &'a Value, path: &str) -> &'a str {
+    if is_akella(e) {
+        if crate::akella::SCOPE_FILES.contains(&path) {
+            if let Some(id)=crate::akella::scope(e) {return id;}
+        }
+        // Keep the base costume, rifle and their animation files together.
+        return e["routes"].get(path).and_then(Value::as_str).unwrap_or("skin");
+    }
+    part_of(path)
+}
+
+fn keep_path(e: &Value, path: &str) -> bool {
+    // Older AKella packages also bundled speech. Always keep the game's voice.
+    !(is_akella(e) && path.starts_with("sounds/vo/")) && part_on(e, part_key(e, path))
+}
+
+/// Меняет ли files то же самое: общая модель героя или хотя бы половина файлов mine.
+pub fn same_thing<'a>(mine: impl Iterator<Item = &'a String>, files: &BTreeSet<String>) -> bool {
+    let (mut all, mut both) = (0, 0);
+    for p in mine {
+        all += 1;
+        if files.contains(p) {
+            if p.starts_with("models/heroes") && p.ends_with(".vmdl_c") {
+                return true;
+            }
+            both += 1;
+        }
+    }
+    both > 0 && both * 2 >= all
+}
+
+#[cfg(test)]
+#[test]
+fn akella_legacy_voice_is_excluded() {
+    let line = "sounds/vo/hornet/test.vsnd_c";
+    let mut e = serde_json::json!({"hero":"hornet", "edition":"emvasu.akella",
+        "parts":{"voice":true,"skin":true}, "routes":{(line):"voice"}});
+    assert!(!keep_path(&e, line));
+    e["routes"] = serde_json::json!({});
+    assert!(!keep_path(&e, line));
+    assert!(keep_path(&e, "sounds/abilities/hornet/fire.vsnd_c"));
+}
+
 /// Свои моды: файлы в DATA/mods, записи в state["custom"].
 pub struct Store {
     pub dir: String,
@@ -327,13 +375,45 @@ impl Store {
 
     /// Пути, которые мод хотел бы положить: только включённые части.
     pub fn kept(&self, e: &Value) -> BTreeSet<String> {
-        self.paths(e).iter().filter(|p| part_on(e, part_of(p))).cloned().collect()
+        let mut paths:BTreeSet<_>=self.paths(e).iter().filter(|p| keep_path(e, p)).cloned().collect();
+        if let Some(id)=crate::akella::scope(e) {
+            paths.extend(crate::akella::files(id).iter().map(|s|s.to_string()));
+        }
+        paths
     }
 
     pub fn order(items: &[Value]) -> Vec<&Value> {
         let mut v: Vec<&Value> = items.iter().filter(|e| enabled(e)).collect();
         v.sort_by_key(|e| slot(e));
         v
+    }
+
+    /// Выключает у включённых модов героя части, которые меняют то же, что files; мод без скина и звука выключается целиком. -> их названия
+    pub fn yield_to(&self, items: &mut [Value], hero: &str, files: &BTreeSet<String>, skip: &dyn Fn(&Value) -> bool) -> Vec<String> {
+        let mut out = vec![];
+        for o in items.iter_mut().filter(|o| enabled(o) && s(o, "hero") == hero) {
+            if skip(o) {
+                continue;
+            }
+            let mut parts: HashMap<String, Vec<String>> = HashMap::new();
+            for p in self.kept(o) {
+                parts.entry(part_key(o, &p).to_string()).or_default().push(p);
+            }
+            parts.retain(|k, _| !matches!(k.as_str(), "ui" | "map" | "other"));
+            let off: Vec<&String> = parts.iter().filter(|(_, v)| same_thing(v.iter(), files)).map(|x| x.0).collect();
+            if off.is_empty() {
+                continue;
+            }
+            if off.len() == parts.len() {
+                o["enabled"] = false.into();
+            } else {
+                for k in off {
+                    o["parts"][k] = false.into();
+                }
+            }
+            out.push(s(o, "name").to_string());
+        }
+        out
     }
 
     /// Пути, которые автофикс уберёт: их уже забрал мод с меньшим номером pak.
@@ -348,6 +428,11 @@ impl Store {
                 let k = self.kept(o);
                 taken.extend(mine.intersection(&k).cloned());
             }
+        }
+        // The layout, style, script and reticle cannot be installed independently.
+        if let Some(id)=crate::akella::scope(e) {
+            let scope=crate::akella::files(id);
+            if scope.iter().any(|p|taken.contains(*p)) {taken.extend(scope.iter().map(|p|p.to_string()));}
         }
         taken
     }
@@ -397,9 +482,19 @@ impl Store {
     }
 
     pub fn build(&self, items: &[Value], e: &Value, dst: &str, autofix: bool) -> Result<(), String> {
-        let files = vpk::read(&self.path(e))?;
+        let mut files = vpk::read(&self.path(e))?;
         let drop = self.dropped(items, e, autofix);
-        let keep: vpk::Files = files.into_iter().filter(|(p, _)| part_on(e, part_of(p)) && !drop.contains(p)).collect();
+        if let Some(id)=crate::akella::scope(e) {
+            let scope=crate::akella::files(id);
+            if !drop.contains(scope[0]) {
+                let overlay=vpk::read(&format!("{}/vin_akella/{id}.vpk",crate::engine::lib()))?;
+                if overlay.len()!=scope.len() || !scope.iter().all(|p|overlay.contains_key(*p)) {
+                    return Err(format!("AKella: неполный прицел {id}"));
+                }
+                files.extend(overlay);
+            }
+        }
+        let keep: vpk::Files = files.into_iter().filter(|(p, _)| keep_path(e, p) && !drop.contains(p)).collect();
         if keep.is_empty() {
             return Err(format!("в «{}» после фильтра не осталось файлов", s(e, "name")));
         }
@@ -426,6 +521,30 @@ impl Store {
 #[cfg(test)]
 mod t {
     use super::*;
+    #[test]
+    fn same_thing_turns_off_elsewhere() {
+        let d = std::env::temp_dir().join(format!("vasu_yield_{}", rand::random::<u32>()));
+        let d = d.to_str().unwrap().replace('\\', "/");
+        fs::create_dir_all(&d).unwrap();
+        let st = Store::new(&d);
+        let mut items = vec![];
+        let (model, fire) = ("models/heroes_staging/haze/haze.vmdl_c", "sounds/weapons/haze/fire.vsnd_c");
+        for (n, files) in [("new", vec![model]), ("both", vec![model, fire]), ("skin", vec![model, "models/heroes_staging/haze/a.vmat_c", "addoninfo.txt"]),
+            ("fx", vec!["particles/abilities/haze/a.vpcf_c"]), ("page", vec![model]), ("other", vec!["models/heroes_staging/kelvin/kelvin.vmdl_c"])] {
+            let f: vpk::Files = files.into_iter().map(|k| (k.to_string(), b"1".to_vec())).collect();
+            vpk::write(&format!("{d}/{n}.vpk"), &f).unwrap();
+            st.add_vpk(&mut items, &format!("{d}/{n}.vpk"), n, &d, &Map::new(), true, "").unwrap();
+        }
+        let files = st.kept(&items[0]);
+        let mut off = st.yield_to(&mut items, "haze", &files, &|o| matches!(s(o, "name"), "new" | "page"));
+        off.sort();
+        assert_eq!(off, ["both", "skin"]);
+        assert_eq!(items.iter().map(enabled).collect::<Vec<_>>(), [true, true, false, true, true, true]);
+        assert_eq!(items[1]["parts"], json!({"skin": false, "sound": true}));
+        // выключенный целиком хранит части: повторное включение вернёт всё
+        assert_eq!(items[2]["parts"]["skin"], true);
+        let _ = fs::remove_dir_all(&d);
+    }
     /// cargo test -- --ignored, путь к настоящему архиву в VASU_TEST_RAR
     #[test]
     #[ignore]

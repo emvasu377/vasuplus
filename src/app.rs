@@ -120,7 +120,7 @@ impl Main {
         // включённый мод с выключенными частями ничего не ставит в игру (баг переключения вариантов Better Glow): включаем части обратно
         for o in eng.items_mut() {
             let has = |o: &Value, k: &str| o["counts"][k].as_i64().unwrap_or(0) > 0;
-            if crate::mods::enabled(o) && crate::mods::PARTS.iter().all(|(k, _)| !has(o, k) || !o["parts"][*k].as_bool().unwrap_or(true)) {
+            if !crate::mods::is_akella(o) && crate::mods::enabled(o) && crate::mods::PARTS.iter().all(|(k, _)| !has(o, k) || !o["parts"][*k].as_bool().unwrap_or(true)) {
                 for (k, _) in crate::mods::PARTS {
                     if has(o, k) {
                         o["parts"][*k] = true.into();
@@ -140,6 +140,10 @@ impl Main {
             engine::derive(&mut sel);
         }
         let mut saved = eng.state.get("sel").and_then(Value::as_object).cloned().unwrap_or_default();
+        engine::split_aim(&mut saved);
+        if let Some(a) = eng.state.get_mut("applied").and_then(Value::as_object_mut) {
+            engine::split_aim(a);
+        }
         let uiver = eng.state.get("uiver").and_then(Value::as_i64);
         if uiver != Some(3) {
             if uiver != Some(2) {
@@ -313,6 +317,8 @@ impl Main {
     }
 
     pub fn changed(&mut self, key: &str) {
+        crate::akella::classic(self,key);
+        crate::solo::own_on(self, key);
         if key == "hud.mode" {
             let m = self.s("hud.mode");
             if m == "off" {
@@ -430,6 +436,7 @@ impl Main {
         self.eng.own_cfg_done(mine);
         // все пункты, моды и настройки графики как у автора, и сразу в игру
         self.sel.extend(sel);
+        crate::akella::classic(self, "vin");
         self.bufs.clear();
         self.save_sel();
         self.apply();
@@ -508,7 +515,8 @@ impl Main {
         }
         match self.eng.take_snapshot() {
             Err(e) => msg_err(&e),
-            Ok(Some(sel)) => {
+            Ok(Some(mut sel)) => {
+                engine::split_aim(&mut sel);
                 self.sel = sel;
                 self.bufs.clear();
                 self.save_sel();
@@ -1220,8 +1228,8 @@ fn voice_all_on(sel: &mut engine::Sel) {
 
 /// Коротко о версии для окна после обновления (русский, английский). При выходе новой версии заменить.
 const NEWS: (&str, &str) = (
-    "• Вернулась вспышка врага при попадании, цвет на выбор. Магазин при этом работает.\n• Если переносите свой HUD-мод, а выбран HUD++, VASU+ спросит, какой оставить.\n• Для вспышки включите её в «Оптимизации», закройте игру и нажмите «Применить».",
-    "• Enemy hit flash is back, in a color of your choice. The shop keeps working.\n• If you import your own HUD mod while HUD++ is selected, VASU+ asks which one to keep.\n• For the flash, turn it on in \"Optimization\", close the game and press \"Apply\".",
+    "• AKella Vindicta в «EMVASU mods»: новый скин, винтовка, звуки и прицелы ульты на выбор. Каждую часть можно включить отдельно.\n• Одинаковое больше не спорит: включили скин или звук героя в одном моде, в других он выключится сам.\n• «Удобства» теперь отдельной вкладкой слева, там же поиск по настройкам.\n• Полоски здоровья на миникарте: четыре вида, свои цвета для союзников и врагов.\n• Наведите на «есть неприменённые изменения», чтобы увидеть список. «Сохранить cfg» сохраняет ваши gameinfo и video.txt.\n• «Сбросить» возвращает чистый gameinfo игры. Если обновление его стёрло, внизу появится предупреждение.",
+    "• AKella Vindicta in \"EMVASU mods\": a new skin, rifle, sounds and a choice of ult scopes. Each part has its own switch.\n• No more duplicates: turn on a hero's skin or sound in one mod and it turns off in the others.\n• \"Comfort\" is now its own tab on the left, with a settings search next to it.\n• Minimap health bars: four looks, separate colors for allies and enemies.\n• Hover over \"unapplied changes\" to see the list. \"Save cfg\" keeps your gameinfo and video.txt.\n• \"Reset\" restores the clean game gameinfo. If an update wipes it, a notice appears at the bottom.",
 );
 
 pub fn dlg_open() -> bool {
