@@ -242,6 +242,35 @@ fn akella_legacy_voice_is_excluded() {
     assert!(keep_path(&e, "sounds/abilities/hornet/fire.vsnd_c"));
 }
 
+#[test]
+fn akella_refresh_preserves_choices_and_custom_files() {
+    let dir = std::env::temp_dir().join(format!("akella-{:016x}", rand::random::<u64>()));
+    fs::create_dir(&dir).unwrap();
+    let store = Store::new(dir.to_str().unwrap());
+    let src = dir.join("lib.vpk").to_str().unwrap().to_owned();
+    let icon = "panorama/images/heroes/hornet_mm_psd.vtex_c";
+    vpk::write(&src, &vpk::Files::from([(icon.into(), vec![1, 2])])).unwrap();
+    let mut e = json!({"id":"abcd1234","file":"abcd1234.vpk","hero":"hornet","edition":"emvasu.akella",
+        "stamp":crc32fast::hash(b"old"),"parts":{"scope_D":true,"flight":false,"skin":true},"slot":58});
+    let parts = e["parts"].clone();
+    let meta = json!({"stamp":crate::engine::fcrc(&src).unwrap(),"counts":{"skin":1},"routes":{}});
+    let refresh = |entry: &mut Value| store.refresh_akella(entry, &src, meta.as_object().unwrap()).unwrap();
+    let dst = store.path(&e);
+    fs::write(&dst, b"custom").unwrap();
+    refresh(&mut e);
+    assert_eq!(fs::read(&dst).unwrap(), b"custom");
+    fs::write(&dst, b"old").unwrap();
+    assert!(store.paths(&e).is_empty());
+    refresh(&mut e);
+    assert_eq!(store.paths(&e).as_slice(), &[icon]);
+    assert_eq!(e["stamp"], meta["stamp"]);
+    assert_eq!(e["counts"], meta["counts"]);
+    assert_eq!(e["parts"], parts);
+    assert_eq!(e["slot"], 58);
+    assert_eq!(fs::read(&dst).unwrap(), fs::read(&src).unwrap());
+    fs::remove_dir_all(dir).unwrap();
+}
+
 /// Свои моды: файлы в DATA/mods, записи в state["custom"].
 pub struct Store {
     pub dir: String,
@@ -268,6 +297,35 @@ impl Store {
         let a = std::sync::Arc::new(v);
         self.cache.lock().unwrap().insert(id, a.clone());
         a
+    }
+
+    /// Обновляем встроенный пакет и индекс, сохраняя слот, прицел и выбор частей.
+    pub fn refresh_akella(&self, e: &mut Value, src: &str, meta: &Map<String, Value>) -> Result<(), String> {
+        let (Some(old), Some(new)) = (e["stamp"].as_u64(), meta.get("stamp").and_then(Value::as_u64)) else { return Ok(()) };
+        if old == new || !is_akella(e) { return Ok(()); }
+        let id = s(e, "id");
+        if id.len() != 8 || !id.bytes().all(|b| b.is_ascii_hexdigit()) || s(e, "file") != format!("{id}.vpk") {
+            return Err("неизвестное имя файла".into());
+        }
+        let dst = self.path(e);
+        let current = u64::from(crate::engine::fcrc(&dst)?);
+        // При прерванном обновлении VPK может быть уже новым, а индекс ещё старым.
+        if current != old && current != new { return Ok(()); } // пользовательская правка
+        let bytes = fs::read(src).map_err(|err| err.to_string())?;
+        if u64::from(crc32fast::hash(&bytes)) != new { return Err("неверная сумма встроенного мода".into()); }
+        let names = vpk::names(src)?;
+        let index = serde_json::to_vec(&names).map_err(|err| err.to_string())?;
+        let replace = |path: &str, data: &[u8]| -> Result<(), String> {
+            let tmp = format!("{path}.new");
+            fs::write(&tmp, data).and_then(|_| fs::rename(&tmp, path)).map_err(|err| err.to_string())
+        };
+        if current == old { replace(&dst, &bytes)?; }
+        replace(&format!("{dst}.idx"), &index)?;
+        self.cache.lock().unwrap().remove(id);
+        for k in ["counts", "routes", "stamp"] {
+            e[k] = meta[k].clone();
+        }
+        Ok(())
     }
 
     pub fn next_slot(items: &[Value], addons: &str, owned: &Map<String, Value>) -> i64 {

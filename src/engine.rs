@@ -1035,6 +1035,9 @@ impl Engine {
         let Some(meta) = fs::read(format!("{}/vin_akella/mod.json", lib())).ok().and_then(|t| serde_json::from_slice::<Map<String, Value>>(&t).ok()) else { return };
         let (addons, owned, store) = (self.addons.clone(), self.owned(), self.store());
         if let Some(e) = self.items_mut().iter_mut().find(|e| mods::is_akella(e)) {
+            if let Err(err) = store.refresh_akella(e, &src, &meta) {
+                eprintln!("AKella: {err}");
+            }
             for k in ["note", "kind", "samples", "captions"] {
                 e[k] = meta[k].clone();
             }
