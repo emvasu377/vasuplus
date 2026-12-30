@@ -8,7 +8,7 @@
 
 ## [⬇ СКАЧАТЬ VASU+.exe](https://github.com/emvasu377/vasuplus/releases/latest/download/VASU%2B.exe)
 
-1. Скачайте файл по ссылке выше (около 230 МБ).
+1. Скачайте `VASU+.exe` по ссылке выше.
 2. Запустите его. Ничего дополнительно ставить не нужно.
 3. Выберите папку, куда распаковать моды. Ярлык на рабочем столе появится сам. Там же отмечены мои моды (Better Builds, Deadlock PLUS, EMVASU outlines, VASU+ Hit Flash, Show Rank): снимите галочки с ненужных.
 4. Папку Deadlock программа найдёт сама, а если не найдёт, спросит.
@@ -25,7 +25,9 @@
 - **EMVASU mods.** Набор VASU+: скин, звуки и прицел Виндикты, AKella Vindicta (скин, винтовка, звуки, прицелы), скины Хейзы, Венатора и Виолет, Custom HUD colors, голосовые напоминания, EMVASU outlines, VASU+ Hit Flash, Better Builds, Deadlock PLUS, Show Rank.
 - **Мои моды.** Всё, что вы скачали или добавили сами. Удалить мод можно корзиной на карточке. Моды из папки игры появляются здесь сами, а моды из Deadlock Mod Manager переносятся одной кнопкой; если им нужен фикс, программа об этом скажет.
 - **3D-просмотр.** Если мод меняет модель персонажа, кнопка «3D-модель» покажет её до установки. Перекраску программа отличает от новой модели.
-- **Меню прямо в игре (ESC).** Вкладки VASU+: HUD, миникарта (упрощённая или обычная), прицел, урон, угол обзора, цвета (в том числе своей полоски здоровья) и «Тайминги» с голосовыми напоминаниями на 2:00, 3:00, 5:00 и 8:00.
+- **Меню в игре.** Закройте Deadlock, откройте «Удобства», включите HUD++ и нажмите «Применить». В игре нажмите **Esc → VASU+**. В одном окне собраны HUD++ от jcStani и HoppCX и [CustomLock](https://gamebanana.com/mods/753488) от 0ranges\_. Здесь можно настроить верхнюю панель, миникарту, прицел, урон, FOV, цвета, таймеры, голосовые напоминания и музыку.
+  - Кнопки **−** и **+** меняют масштаб окна от 100 до 150%. Нажмите на процент, чтобы вернуть 100%. Кнопка **Двигать элементы** позволяет менять расположение элементов HUD.
+  - Для изменения цвета сфер душ и вспышки на враге откройте **Цвета → Эффекты в мире**, выберите цвета и нажмите **Передать**. Выйдите из игры и нажмите **Применить** в VASU+. Для вспышки включите VASU+ Hit Flash.
 - **Моды.** Каталог GameBanana: мод ставится в одно нажатие. Свои моды в формате `.vpk`, `.zip`, `.rar` или `.7z`: части мода включаются по отдельности, конфликты файлов программа разводит сама. Если включить скин или звук героя в одном моде, в других он выключится.
 - **EMVASU cfg.** Все настройки автора одним нажатием; кнопка «Вернуть моё» возвращает ваши.
 - **Графика.** Правка `video.txt` и готовые наборы настроек.
@@ -63,7 +65,7 @@ VASU+ is a Windows app that installs performance tweaks and mods for Deadlock.
 
 ### [⬇ DOWNLOAD VASU+.exe](https://github.com/emvasu377/vasuplus/releases/latest/download/VASU%2B.exe)
 
-1. Download the file above (about 230 MB).
+1. Download `VASU+.exe` from the link above.
 2. Run it. Nothing else needs to be installed.
 3. Choose a folder to unpack the mods into. A desktop shortcut is created for you. The same window has my mods ticked (Better Builds, Deadlock PLUS, EMVASU outlines, VASU+ Hit Flash, Show Rank): untick any you do not want.
 4. The app finds your Deadlock folder on its own and asks you if it can't.
@@ -77,7 +79,9 @@ If Windows shows "Windows protected your PC", click **More info → Run anyway**
 - **EMVASU mods.** The VASU+ set: Vindicta skin, sounds and crosshair, Haze, Venator and Violet skins, Custom HUD colors, voice reminders, EMVASU outlines, VASU+ Hit Flash, Better Builds, Deadlock PLUS, Show Rank.
 - **My mods.** Everything you downloaded or added. The bin button on a card deletes a mod. Mods already in the game folder show up here on their own, mods from Deadlock Mod Manager move over with one button, and the app tells you if they need a fix.
 - **3D preview.** If a mod changes a hero model, the «3D model» button shows it before you install it. A recolor is told apart from a new model.
-- **In-game menu (ESC).** VASU+ tabs: HUD, minimap (simplified or original), crosshair, damage, field of view, colors (your health bar too) and Timings with voice reminders at 2:00, 3:00, 5:00 and 8:00.
+- **In-game menu.** Close Deadlock, open Comfort, enable HUD++ and click Apply. In game, press **Esc → VASU+**. One menu combines HUD++ by jcStani and HoppCX with [CustomLock](https://gamebanana.com/mods/753488) by 0ranges\_. Adjust the top bar, minimap, crosshair, damage display, FOV, colors, timers, voice reminders and music.
+  - Use **−** and **+** to resize the window from 100% to 150%. Click the percentage to return to 100%. Choose **Move elements** to reposition HUD elements.
+  - To recolor soul orbs and enemy hit flashes, open **Colours → World effects**, pick colors and click **Send**. Exit Deadlock and click **Apply** in VASU+. Enable VASU+ Hit Flash for the flash effect.
 - **Mods.** GameBanana catalog with one-click install. You can also add your own `.vpk`, `.zip`, `.rar` or `.7z` mods: parts of a mod can be toggled separately and file conflicts are fixed automatically.
 - **EMVASU cfg.** All of the author's settings in one click; «Restore mine» brings yours back.
 - **Graphics.** Edits `video.txt` and offers ready presets.

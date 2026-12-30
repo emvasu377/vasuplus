@@ -260,7 +260,9 @@ mod tests {
             report[id]=json!({"key":key,"crc":engine::fcrc(&out).unwrap(),"signature":[mods::Store::signature(eng.items()),eng.autofix()]});
             if live {
                 let js=String::from_utf8_lossy(&f[SCOPE_FILES[2]]);
-                assert!(js.contains("SCOPE_ASPECT = 1.2500;") && !js.contains("VasuZoom") && js.contains("VasuFov"));
+                assert!(js.contains("SCOPE_ASPECT = 1.2500;") && js.contains("VasuFov"));
+                assert_eq!(js.contains("VasuZoom"), b(&sel,"customlock"));
+                assert_eq!(key.contains("|akella-zoom1"), b(&sel,"customlock"));
                 for p in SCOPE_FILES {f.remove(p);}
                 let mut classic=sel.clone();
                 classic.insert("vin".into(),"burden".into());

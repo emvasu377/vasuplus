@@ -11,6 +11,10 @@ use std::sync::RwLock;
 pub type Sel = Map<String, Value>;
 pub type R<T> = Result<T, String>;
 
+mod cl_styles;
+mod customlock;
+mod cl_effects;
+
 pub const SITE: &str = "https://deadlockconfig.com";
 
 /// Та же часть пака в релизе "packs" (выкладывает tools/mirror_packs.ps1); имя файла содержит хеш версии.
@@ -1174,9 +1178,13 @@ impl Engine {
             let paths: Vec<_> = akella.iter().filter(|k| k.starts_with(prefix)).cloned().collect();
             if paths.is_empty() { String::new() } else { format!("|akella-{:x}", crc32fast::hash(paths.join("\n").as_bytes())) }
         };
+        let cl = b(sel,"customlock");
+        let imports = cl.then(|| std::sync::Arc::new(self.items().iter()
+            .filter(|e| !customlock::standalone(self.store(),e)).cloned().collect::<Vec<_>>()));
+        let its = imports.as_ref().map(|v| v.as_slice()).unwrap_or_else(|| self.items());
         let hudfile = match st(sel, "hud") { "cumulative" | "hidden" | "vanilla" => Some("hud.vpk"), _ => None };
         let theme = b(sel, "theme");
-        let voice = b(sel, "voice") && hudfile.is_some();
+        let voice = b(sel, "voice") && (cl || hudfile.is_some());
         let trig: Vec<(i64, bool)> = VOICE.iter().map(|(t, ..)| (*t, bd(sel, &format!("voice.{t}"), true))).collect();
         let mmclean = b(sel, "mm.clean");
         let mmbar = st(sel, "mm.bar");
@@ -1184,7 +1192,14 @@ impl Engine {
         let hidden: Vec<&'static str> = catalog::HUD_TABS.iter().filter(|t| !bd(sel, &format!("tab.{}", t.0), true)).map(|t| t.0).collect();
         let lead = sel.get("voice.lead").and_then(Value::as_f64).unwrap_or(20.0) as i64;
         let orb = Some(st(sel, "col.orb")).filter(|v| !v.is_empty()).map(rgb);
-        if hudfile.is_some() || theme || orb.is_some() {
+        if cl {
+            let zoom = if akella_scope {
+                Some(1.25)
+            } else if st(sel, "vin") == "burden" && !(b(sel, "vin.zoom.std") && st(sel, "vin.scope") == "std") {
+                Some(if b(sel, "vin.zoom.std") { 3.5 } else { f(sel, "vin.zoom").clamp(1.,3.5) })
+            } else { None };
+            items.insert(1, customlock::plan(self,sel,prog,zoom,its));
+        } else if hudfile.is_some() || theme || orb.is_some() {
             let want = if hudfile.is_some() { Self::hud_want(sel) } else { vec![] };
             let crc = hudfile.map(|h| self.part0(h)["crc"].to_string()).unwrap_or_default();
             let mode = match st(sel, "hud") { "cumulative" => 1, "hidden" => 2, _ => 0 };
@@ -1265,12 +1280,26 @@ impl Engine {
                 let Some(pak) = by_id(arr(o, "choice"), st(sel, "particles")).map(|c| vs(c, "pak").to_string()) else { continue };
                 let on: Vec<&'static str> = catalog::PGROUPS.iter().filter(|g| b(sel, &format!("part.{}", g.0))).map(|g| g.0).collect();
                 let key = format!("part|{pak}|{}|{:?}{}{}", self.part0(&pak)["crc"], on, akella_key("particles/"), akella_key("models/")+&akella_key("materials/"));
-                let reserved = akella.clone();
+                let mut reserved = akella.clone();
+                let key = if cl {
+                    reserved.insert(customlock::GUARDIAN.to_string());
+                    format!("{key}|cl-guardian")
+                } else { key };
+                // Pruning may supply a second copy of an orb. Suppress only the
+                // resources actually recoloured by the HUD, not the entire family.
+                let own_orbs = orb.filter(|_| cl);
+                let key = if own_orbs.is_some() {
+                    format!("{key}|cl-orbs1{}", self.game_stamp_flash())
+                } else { key };
                 let n = self.num(&pak);
-                items.insert(n, (key, Box::new(move |dst: &str| self.build_filtered(dst, &pak, &|k: &str| {
-                    if reserved.contains(k) { return false; }
-                    if k.starts_with("particles/") || k.starts_with("models/") { on.contains(&catalog::pgroup(k)) } else { true }
-                }, prog)), title));
+                items.insert(n, (key, Box::new(move |dst: &str| {
+                    let painted = own_orbs.map(|c| crate::souls::pack(&format!("{}/pak01_dir.vpk", self.citadel), c))
+                        .transpose()?.unwrap_or_default();
+                    self.build_filtered(dst, &pak, &|k: &str| {
+                        if reserved.contains(k) || painted.contains_key(k) { return false; }
+                        if k.starts_with("particles/") || k.starts_with("models/") { on.contains(&catalog::pgroup(k)) } else { true }
+                    }, prog)
+                }), title));
                 continue;
             }
             if id == "cloth" {
@@ -1310,7 +1339,7 @@ impl Engine {
                 let slot = name.strip_prefix("pak").and_then(|n| n.strip_suffix("_dir.vpk")).and_then(|n| n.parse::<i64>().ok());
                 slot.is_some_and(|n| n > SLOT_HPBAR && !managed.contains(&n)) && vpk::names(&format!("{}/{name}", self.addons)).is_ok_and(|v| v.iter().any(|p| p == HP_STYLE))
             });
-            let numbers = !foreign && !self.items().iter().any(|e| mods::enabled(e) && self.store().kept(e).contains(HP_STYLE));
+            let numbers = !cl && !foreign && !self.items().iter().any(|e| mods::enabled(e) && self.store().kept(e).contains(HP_STYLE));
             let mask = format!("{lib}/hpbar_rect.vpk");
             let key = format!("lib|{}|num|{numbers}|{:x}|{stamp:?}", self.libsig(&["hpbar_rect.vpk"]), crc32fast::hash(HP_NUMBERS.as_bytes()));
             items.insert(SLOT_HPBAR, (key, Box::new(move |dst: &str| vpk::write(dst, &rect_bar(&mask, &game, numbers)?)), "прямоугольная полоска HP".into()));
@@ -1372,19 +1401,30 @@ impl Engine {
             _ => {}
         }
         let af = self.autofix();
-        let its = self.items();
         for e in mods::Store::order(its) {
             if !self.store().effective(its, e, af) {
                 continue; // весь мод перекрыт более сильным: ставить нечего
             }
+            let merge = cl && self.store().kept(e).iter().any(|p|customlock::reserved(p));
+            if merge {
+                let dropped = self.store().dropped(its,e,af);
+                if self.store().kept(e).iter().all(|p| customlock::reserved(p) || dropped.contains(p)) {
+                    continue;
+                }
+            }
+            let imports = imports.clone();
             let e = e.clone();
             let (sl, key, name) = (mods::slot(&e), self.store().key(its, &e, af), mods::s(&e, "name").to_string());
             let ru = !crate::i18n::en();
             let key = if ru { format!("{key}|ru5") } else { key };
-            let own = hudfile.is_some();
+            let own = cl || hudfile.is_some();
             let mut key = format!("{key}|sp2-{own}"); // чтобы «Применить» переписал уже стоящие паки
-            if let Some(id)=crate::akella::scope(&e) {
+            if merge { key.push_str("|cl-merged-1"); }
+            let scope = crate::akella::scope(&e);
+            let live_scope = cl && akella_scope && scope.is_some();
+            if let Some(id)=scope {
                 key.push_str(&format!("|{}", self.libsig(&[&format!("vin_akella/{id}.vpk")])));
+                if live_scope { key.push_str("|akella-zoom1"); }
             }
             // Hit Flash собирается из файла данных игры: после её обновления или смены цвета пересобирается
             let flash = (name == HIT_FLASH).then(|| {
@@ -1398,13 +1438,19 @@ impl Engine {
                 if let Some((game, color)) = &flash {
                     return vpk::write(dst, &crate::souls::hit_flash(game, *color)?);
                 }
-                self.store().build(self.items(), &e, dst, af)?;
+                let its = imports.as_ref().map(|v| v.as_slice()).unwrap_or_else(|| self.items());
+                self.store().build(its, &e, dst, af)?;
                 let mut files = vpk::read(dst)?;
+                if live_scope {
+                    let script = files.get_mut(crate::akella::SCOPE_FILES[2]).ok_or("AKella: нет скрипта прицела")?;
+                    *script = akella_zoom_patch(script)?;
+                }
+                if merge { files.retain(|k,_| !customlock::reserved(k)); }
                 let patched = settings_plus_patch(&mut files, own)?;
                 if ru {
                     crate::ru::translate(&mut files)?;
                 }
-                if ru || patched {
+                if ru || patched || merge || live_scope {
                     vpk::write(dst, &files)?;
                 }
                 Ok(())
@@ -1542,6 +1588,7 @@ impl Engine {
         self.state["sel"] = Value::Object(sel.clone());
         self.state["applied"] = Value::Object(sel.clone());
         self.state["applied_custom"] = json!([mods::Store::signature(self.items()), self.autofix()]);
+        self.state["applied_en"] = crate::i18n::en().into();
         self.save();
         log(format!("готово, файлов изменено: {changed}"));
         Ok(())
@@ -2254,6 +2301,26 @@ fn camera_tab(files: &mut vpk::Files, fov: f64, zoom: f64, vin: bool) -> R<()> {
     let d = style_patch(files.get(k).ok_or("в HUD++ нет стиля hudpp_menu")?, "\n.HudppTab_fov .HudppBodyFov { visibility: visible; }\n")?;
     files.insert(k.into(), d);
     Ok(())
+}
+
+// В прицелах AKella уже есть восстановление VasuFov, но удалено чтение зума.
+fn akella_zoom_patch(data: &[u8]) -> R<Vec<u8>> {
+    vres::edit_data(data, |src| {
+        let src = swap(src, r#"const f = t.GetAttributeString("VasuFov", "");"#, r#"
+                const z = Number(t.GetAttributeString("VasuZoom", ""));
+                SCOPE_ASPECT = z > 0 ? z : Number(PRESET_LABEL);
+                const f = t.GetAttributeString("VasuFov", "");"#)?;
+        // У камеры диапазон до 10. При выходе нужно вернуть и FOV выше 3.5.
+        let src = swap(src, r#"max: "3.5""#, r#"max: "10""#)?;
+        // camera() пишет базовый FOV даже при изменении одного зума в открытом прицеле.
+        swap(src, "} else if (!scoped && st.wasScoped) {", r#"} else if (scoped && VASU_BASE !== null && cur !== null) {
+                    const zoomed = getEffectiveAspect(hud, VASU_BASE) > SCOPE_ASPECT + 0.02;
+                    const target = zoomed ? SCOPE_ASPECT : VASU_BASE;
+                    if (Math.abs(cur - target) > 0.015) commitOne(ownCtrl, target);
+                    st.savedBase = VASU_BASE;
+                    st.activeShift = zoomed;
+                } else if (!scoped && st.wasScoped) {"#)
+    })
 }
 
 /// Кратность прицела: SCOPE_ASPECT в скрипте. None: стандарт игры (порог выше любого значения).

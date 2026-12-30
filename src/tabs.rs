@@ -50,7 +50,7 @@ impl Main {
     }
     /// Что сейчас с пунктом: стоит он в игре или нет, и ждёт ли переключение «Применить».
     fn state_line(&self, k: &str) -> (&'static str, Color32) {
-        let on = self.b(k);
+        let on = if k == "customlock" { self.hud_enabled() } else { self.b(k) };
         if k.starts_with("tab.") {
             return if on { ("● Вкладка включена", ACCT) } else { ("○ Вкладка выключена", MUT) };
         }
@@ -526,57 +526,66 @@ pub fn tab_packs(m: &mut Main, ui: &mut Ui) {
     });
 }
 
-/// Вкладка «Удобства»: HUD++, угол обзора, миникарта, полоски, прицел.
 pub fn tab_ease(m: &mut Main, ui: &mut Ui) {
-    let p = m.eng.pack.clone();
-    let (hud, opt) = (find(arr(&p, "base"), "hud"), arr(&p, "option"));
-    let feats = |m: &mut Main, ui: &mut Ui, ks: &[&str]| {
-        tiles(ui, |ui| {
-            for (k, _, title, desc, _) in catalog::HUD_FEATS.iter().filter(|f| ks.contains(&f.0)) {
-                m.tile(ui, Card::new(title, desc), &format!("hud.{k}"));
-            }
-        });
-    };
-    m.banner(ui, "Удобства", "На FPS почти не влияют: HUD++, угол обзора, миникарта, полоски. Всё это есть и в игровой панели HUD++ (меню паузы → VASU+).");
-    // --- HUD++ ---
-    group(ui, "HUD++", "Чище и легче HUD. Автор: HoppCX и jcStani", true, |ui| {
-        m.card(ui, Card::new("Общий режим", "Четыре кнопки выставляют пункты ниже сразу; поменяете пункт руками, режим станет «Свой».")
-            .badges(Main::gain_badges(&hud, None)), None, |m, ui, r| {
-            if r {
-                m.seg_key(ui, "hud.mode", &[("off", "Выкл"), ("min", "Минимум"), ("std", "Стандарт"), ("max", "Максимум"), ("custom", "Свой")]);
-            } else {
-                ui.add(egui::Label::new(tb(catalog::hud_mode_text(&m.s("hud.mode")), 13.0, ACCT)).wrap());
-                ui.add_space(4.0);
-                fold(ui, "hud_base", "Что входит всегда", |ui| {
-                    for s in catalog::HUD_BASE_POINTS {
-                        wrap(ui, format!("•  {s}"), 13.0, MUT);
-                    }
-                });
-                ui.add_space(4.0);
-                if btn(ui, if m.benching { "Идёт замер…" } else { "Проверить систему" }).clicked() && !m.benching {
-                    m.ask_bench();
+    m.banner(ui, "Удобства", "Закройте Deadlock и нажмите «Применить», чтобы обновить HUD++ или сменить язык меню в игре.");
+    Card::new("HUD++", "Авторы HUD++ — jcStani, HoppCX и 0ranges_.").show(ui, |ui, right| {
+        if right {
+            let mut on = m.hud_enabled();
+            ui.add_enabled_ui(!m.game_on() && !m.busy, |ui| {
+                if switch(ui, &mut on) {
+                    m.toggle_hud(on);
                 }
-            }
-        });
-        if query(ui).is_empty() {
-            shot(ui, "hudbtn", "Так выглядит кнопка VASU+ в меню игры: отсюда открывается панель HUD++.");
+            });
+            return;
         }
-        feats(m, ui, &["gaugesoff"]);
-        if query(ui).is_empty() {
-            ui.add_space(10.0);
-            ui.label(tb("Вкладки игровой панели HUD++ (меню паузы → VASU+): какие показывать в игре", 14.0, TXT));
-            ui.add_space(2.0);
+        let (text, color) = m.state_line("customlock");
+        ui.label(tb(text, 12.0, color));
+        ui.add_space(4.0);
+        ui.label(tb("Esc → VASU+", 16.0, ACCT));
+        wrap(ui, "Вкладки игрового меню — HUD, Верх, Карта, Прицел, Урон, FOV, Цвета, Тайминги и Музыка.", 13.0, TXT);
+        wrap(ui, "Кнопки «−/+» меняют размер окна. Нажмите «Двигать», чтобы переместить элементы HUD. Зум Виндикты настраивается во вкладке «FOV».", 13.0, TXT);
+        if !std::path::Path::new(&engine::lib()).join("customlock_v152_huddrag.zip").is_file() {
+            wrap(ui, "Если архива нет на компьютере, при первом применении VASU+ скачает его.", 12.0, MUT);
         }
-        tiles(ui, |ui| {
-            for (k, title, desc) in catalog::HUD_TABS {
-                m.tile(ui, Card::new(title, desc), &format!("tab.{k}"));
-            }
-        });
+        const SOURCE: &str = "https://gamebanana.com/mods/753488";
+        if ui.link(t("0ranges_ · GameBanana ↗", 13.0, ACCT)).on_hover_text(SOURCE).clicked() {
+            crate::win::open(SOURCE);
+        }
+        if std::path::Path::new(&engine::lib()).join("prev_hudbtn.png").is_file() {
+            fold(ui, "hud_help", "Где открыть HUD++", |ui| {
+                shot(ui, "hudbtn", "Так выглядит кнопка VASU+ в меню игры: отсюда открывается панель HUD++.");
+            });
+        }
+        benchmark_button(m, ui);
     });
+    health_and_fov(m, ui);
+    if m.hud_enabled() {
+        hudpp_features(m, ui);
+    }
+    hit_settings(m, ui);
+    if m.hud_enabled() && query(ui).is_empty() {
+        wrap(ui, catalog::HUD_NOTE, 12.0, MUT);
+    }
+}
+
+fn benchmark_button(m: &mut Main, ui: &mut Ui) {
+    ui.add_space(4.0);
+    if btn(ui, if m.benching { "Идёт замер…" } else { "Проверить систему" }).clicked() && !m.benching {
+        m.ask_bench();
+    }
+}
+
+fn hudpp_tiles(m: &mut Main, ui: &mut Ui, keys: &[&str]) {
+    for (k, _, title, desc, _) in catalog::HUD_FEATS.iter().filter(|f| keys.contains(&f.0)) {
+        m.tile(ui, Card::new(title, desc), &format!("hud.{k}"));
+    }
+}
+
+fn health_and_fov(m: &mut Main, ui: &mut Ui) {
     group(ui, "Полоска здоровья над героями", "Одна на выбор", false, |ui| {
         m.card(ui, Card::new("Какая полоска", "Стандартная: как в игре. Прямоугольная: ровная полоса здоровья без скосов и число HP над врагом вместо имени (мой мод, pak14). \
 jcStani: лёгкие полоски без скриптов, синие у союзников, жёлтые у врагов, число HP над вражеской полоской; обновляются так же, как стандартные.")
-            .badges(Main::gain_badges(&find(opt, "hpbars"), None)), None, |m, ui, r| {
+            .badges(Main::gain_badges(&find(arr(&m.eng.pack, "option"), "hpbars"), None)), None, |m, ui, r| {
             if r {
                 return;
             }
@@ -621,14 +630,15 @@ jcStani: лёгкие полоски без скриптов, синие у со
             }
         });
     });
-    group(ui, "Верхняя панель", "Портреты героев, таймеры и покупки.", false, |ui| {
-        feats(m, ui, &["missing", "rift", "names", "buys"]);
+}
+
+fn hudpp_features(m: &mut Main, ui: &mut Ui) {
+    group(ui, "Верхняя панель", "Портреты героев и покупки.", false, |ui| {
+        tiles(ui, |ui| hudpp_tiles(m, ui, &["missing", "names", "buys"]));
     });
     group(ui, "Миникарта", "Что показывать на значках героев.", false, |ui| {
         tiles(ui, |ui| {
-            for (k, _, title, desc, _) in catalog::HUD_FEATS.iter().filter(|f| ["rings", "mmult"].contains(&f.0)) {
-                m.tile(ui, Card::new(title, desc), &format!("hud.{k}"));
-            }
+            hudpp_tiles(m, ui, &["rings", "mmult"]);
             m.tile(ui, Card::new("Упрощённая миникарта", "Карта HUD++ без лишних деталей. Выключено: обычная карта игры (рекомендуется)."), "mm.clean");
         });
         if m.b("hud.rings") {
@@ -638,7 +648,7 @@ jcStani: лёгкие полоски без скриптов, синие у со
                 ring_preview(ui, &m.s("mm.bar"), [&m.s("col.mmF"), &m.s("col.mmE")]);
             });
             for (key, label, game) in [("col.mmF", "Здоровье союзников на миникарте", "#ffffff"), ("col.mmE", "Здоровье врагов на миникарте", "#ff0000")] {
-                m.card(ui, Card::new(label, "Если в меню игры на вкладке «Миникарта» выбран другой цвет, работает он. Чтобы работал этот, нажмите там первый квадратик."), None, |m, ui, r| if r {
+                m.card(ui, Card::new(label, "Цвет, выбранный в игре во вкладке «Карта», имеет приоритет."), None, |m, ui, r| if r {
                     let own = m.s(key);
                     if let Some(c) = swatches(ui, &own, game) {
                         m.set(key, c);
@@ -647,27 +657,13 @@ jcStani: лёгкие полоски без скриптов, синие у со
             }
         }
     });
-    group(ui, "Предметы и полоски", "Откаты под прицелом и вид полосок заклинаний.", false, |ui| {
-        feats(m, ui, &["passives", "actives"]);
-        m.card(ui, Card::new("Полоски каста вместо анимации", "Простые полоски заклинания и канала вместо анимированного текста. Легче для отрисовки."), Some("hud.oldbars"), |m, ui, r| {
-            if r {
-                return;
-            }
-            let cur = if m.b("hud.oldbars") { m.s("hud.barstyle") } else { "off".into() };
-            let mut opts = vec![("off", "Стандартный")];
-            opts.extend_from_slice(catalog::HUD_BARSTYLES);
-            if let Some(v) = m.preview(ui, &opts, &cur, "bar_") {
-                m.set("hud.oldbars", v != "off");
-                if v != "off" {
-                    m.set("hud.barstyle", v);
-                }
-            }
-        });
-    });
+}
+
+fn hit_settings(m: &mut Main, ui: &mut Ui) {
     group(ui, "Прицел и попадания", "Свой прицел HUD++ и реакция на попадания.", false, |ui| {
         tiles(ui, |ui| {
-            for (k, _, title, desc, _) in catalog::HUD_FEATS.iter().filter(|f| ["xh", "xflash", "xnolines", "xglow"].contains(&f.0)) {
-                m.tile(ui, Card::new(title, desc), &format!("hud.{k}"));
+            if m.hud_enabled() {
+                hudpp_tiles(m, ui, &["xh", "xflash", "xnolines", "xglow"]);
             }
             m.tile(ui, Card::new("Вспышка врага при попадании", "Модель врага вспыхивает цветом от пуль, хедшотов и спирита. Даёт встроенный мод VASU+ Hit Flash; в игру попадает после «Применить»."), "mod.hitflash");
         });
@@ -680,9 +676,6 @@ jcStani: лёгкие полоски без скриптов, синие у со
             });
         }
     });
-    if query(ui).is_empty() {
-        wrap(ui, catalog::HUD_NOTE, 12.0, MUT);
-    }
 }
 
 const HPBAR: &[(&str, &str)] = &[("std", "Стандартная"), ("rect", "Прямоугольная"), ("jc", "jcStani")];
@@ -717,7 +710,8 @@ pub fn unapplied(m: &Main) -> String {
     let mut out = std::collections::BTreeSet::new();
     for k in was.keys().chain(now.keys()).filter(|k| was.get(*k) != now.get(*k)) {
         // производные ключи: меняются вместе с частицами, тканью и полоской
-        if ["opt.particles", "opt.cloth", "opt.hpbars", "hpbar_rect"].contains(&k.as_str()) {
+        if ["opt.particles", "opt.cloth", "opt.hpbars", "hpbar_rect", "hud.mode"].contains(&k.as_str())
+            || (k == "hud" && was.get("customlock") != now.get("customlock")) {
             continue;
         }
         let name = match catalog::title(k) {
@@ -745,6 +739,9 @@ pub fn unapplied(m: &Main) -> String {
     if old[1] != new[1] {
         out.insert(format!("• {}", tr("Автоисправление конфликтов")));
     }
+    if m.lang_changed() {
+        out.insert(format!("• {}", tr("Язык меню в игре")));
+    }
     // длинный список не должен вылезать за экран
     const MAX: usize = 20;
     let mut lines: Vec<String> = out.iter().take(MAX).cloned().collect();
@@ -759,6 +756,7 @@ pub fn cfg_item(m: &Main, key: &str) -> (String, &'static str) {
     let id = key.split_once('.').map_or("", |x| x.1);
     let opt = |id: &str| vs(&find(arr(&m.eng.pack, "option"), id), "title").to_string();
     match key {
+        "customlock" => ("HUD++".into(), "Удобства"),
         "fog.off" => ("Убрать туман".into(), "Свет и туман"),
         "phys.props" => ("Ломающиеся предметы без обломков".into(), "Физика"),
         "fov.auto" => ("Свой угол обзора (FOV)".into(), "Угол обзора (FOV)"),
@@ -807,7 +805,15 @@ pub fn tab_mine(m: &mut Main, ui: &mut Ui) {
 }
 
 pub fn tab_emvasu(m: &mut Main, ui: &mut Ui) {
-    m.banner(ui, "EMVASU mods", "Набор VASU+: Виндикта и скины героев, Custom HUD colors, голосовые напоминания, обводка и вспышка врагов, Better Builds, Deadlock PLUS, Show Rank.");
+    let note = if m.hud_enabled() {
+        "Цвета HUD настраиваются в игре через Esc → VASU+ → Цвета. Цвет летящих душ можно выбрать здесь."
+    } else {
+        "Набор VASU+: Виндикта и скины героев, Custom HUD colors, голосовые напоминания, обводка и вспышка врагов, Better Builds, Deadlock PLUS, Show Rank."
+    };
+    m.banner(ui, "EMVASU mods", note);
+    if m.hud_enabled() {
+        theme_cards(m, ui);
+    }
     crate::db::my_tiles(m, ui, true);
 }
 
@@ -901,17 +907,15 @@ pub fn hero_cards(m: &mut Main, ui: &mut Ui, hero: &str) {
 }
 
 pub fn theme_cards(m: &mut Main, ui: &mut Ui) {
-    heading(ui, "HUD", "Поверх HUD++ из CompLock");
-    m.card(ui, Card::new("Custom HUD colors", "Крупные патроны, дуги стамины и круги способностей в мягкой гамме, цвета можно выбрать свои. Заменяет несколько файлов стилей HUD, \
-работает вместе с HUD++ и без него."), Some("theme"), |m, ui, r| if !r { m.shots(ui, "theme") });
     let mut rows: Vec<(&str, &str, &str)> = vec![("col.orb", "Цвет летящих душ", "#2DEC9F")];
-    if m.s("hud") != "off" {
-        rows.extend([("col.colT1", "Цвет плашек левой команды", "#D4860B"), ("col.colT2", "Цвет плашек правой команды", "#4D75C3"),
-                     ("col.colSo", "Цвет душ", "#99FFD6"), ("col.colLv", "Цвет колбы уровня", "#99FFD6"),
-                     ("col.colB1", "Фон портретов левой команды", "#D4860B"), ("col.colB2", "Фон портретов правой команды", "#4D75C3")]);
-    }
-    if m.b("theme") {
-        rows.extend([("theme.abil", "Цвет способностей", ""), ("theme.stam", "Цвет стамины", ""), ("theme.ammo", "Цвет патронов", ""), ("theme.points", "Цвет прокачки способностей", "")]);
+    if !m.hud_enabled() {
+        heading(ui, "HUD", "Custom HUD colors");
+        m.card(ui, Card::new("Custom HUD colors", "Крупные патроны, дуги стамины и круги способностей в мягкой гамме, цвета можно выбрать свои. Заменяет несколько файлов стилей HUD, \
+работает вместе с HUD++ и без него."), Some("theme"), |m, ui, r| if !r { m.shots(ui, "theme") });
+
+        if m.b("theme") {
+            rows.extend([("theme.abil", "Цвет способностей", ""), ("theme.stam", "Цвет стамины", ""), ("theme.ammo", "Цвет патронов", ""), ("theme.points", "Цвет прокачки способностей", "")]);
+        }
     }
     for (key, label, game) in rows {
         let note = if key == "col.orb" { "Вражеские души тоже могут сменить оттенок: проверьте в игре." } else { "" };
@@ -979,9 +983,13 @@ fn swatches(ui: &mut Ui, own: &str, game: &str) -> Option<String> {
 }
 
 pub fn voice_cards(m: &mut Main, ui: &mut Ui) {
-    heading(ui, "Голосовые напоминания", "Озвучка Deadlock for Dummies: встроена в HUD++ (pak01) и звуки в pak15");
-    if query(ui).is_empty() && m.s("hud") == "off" && m.b("voice") {
-        ui.label(t("озвучка таймеров встраивается в HUD++, без него она не поставится", 13.0, WARN));
+    if m.hud_enabled() {
+        heading(ui, "Голосовые напоминания", "В игре откройте Esc → VASU+ → Тайминги, чтобы настроить голосовые напоминания.");
+    } else {
+        heading(ui, "Голосовые напоминания", "Озвучка Deadlock for Dummies: встроена в HUD++ (pak01) и звуки в pak15");
+        if query(ui).is_empty() && m.s("hud") == "off" && m.b("voice") {
+            ui.label(t("озвучка таймеров встраивается в HUD++, без него она не поставится", 13.0, WARN));
+        }
     }
     m.card(ui, Card::new("Напоминания о таймерах", "Голос заранее говорит, что скоро появится на карте. По стандарту предупреждает за 20 секунд до события; число можно поменять \
 (0 = ровно в секунду события, до 60). Выключите, чтобы убрать и скрипт, и звуки."), Some("voice"), |m, ui, r| if r {

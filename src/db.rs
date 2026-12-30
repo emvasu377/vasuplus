@@ -1487,7 +1487,9 @@ pub fn my_tiles(m: &mut Main, ui: &mut Ui, emv: bool) {
     }
     heading(ui, "Моды", "Нажмите на плитку: откроется мод с описанием и настройками. Тумблер на плитке включает мод сразу.");
     let own: &[&str] = if emv { &["vin", "haze", "venator", "violet", "theme", "voice"] } else { &["snow"] };
-    let mut entries: Vec<Entry> = own.iter().map(|k| Entry::Own(k)).collect();
+    let mut entries: Vec<Entry> = own.iter().copied()
+        .filter(|&k| k != "theme" || !m.hud_enabled())
+        .map(Entry::Own).collect();
     let skip = engine::skipped();
     let mut add: Option<&str> = None;
     for e in m.eng.items().iter().filter(|e| in_emvasu(e) == emv) {
@@ -1730,6 +1732,11 @@ pub fn delete_items(m: &mut Main, ids: &[String]) {
 /// Свой мод на месте списка: кадры, описание, переключатели.
 pub fn detail_view(m: &mut Main, ui: &mut Ui) {
     let Some(key) = m.detail.clone() else { return };
+    // HUD могли сменить через поиск, пока была открыта страница темы.
+    if key == "own:theme" && m.hud_enabled() {
+        m.detail = None;
+        return;
+    }
     let mut close = false;
     let (mut title, mut builtin) = (String::new(), false);
     let items: Vec<Value> = if let Some(id) = key.strip_prefix("item:") {
@@ -1902,7 +1909,7 @@ pub fn sync_addons(m: &mut Main, loud: bool, check_all: bool) {
         m.apply_mods();
     }
     // свой HUD-мод поверх HUD++ смешивается с ним (белые пятна на карте): спрашиваем, что оставить
-    if m.s("hud") != "off" && !crate::app::dlg_open() {
+    if m.hud_enabled() && !m.b("customlock") && !crate::app::dlg_open() {
         let store = m.eng.store();
         let huds: Vec<String> = m.eng.items().iter()
             .filter(|e| !before.contains(mods::s(e, "id")) && mods::enabled(e) && is_hud(&store.paths(e)))

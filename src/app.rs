@@ -99,13 +99,32 @@ fn keep_saved(sel: &Sel, k: &str, v: &Value) -> bool {
         (Some(Value::Bool(_)), Value::Bool(_)) | (Some(Value::String(_)), Value::String(_)) => true,
         (Some(Value::Number(x)), Value::Number(y)) => x.is_f64() == y.is_f64(),
         (Some(_), _) => false,
+        (None, _) if k == "customlock" => v.is_boolean(),
         (None, _) => (k.starts_with("col.") && v.is_string()) || (catalog::title(k).is_some() && (v.is_boolean() || v.is_string())),
     }
+}
+
+/// В профиле hud задаёт и включение HUD++, и режим чисел урона.
+/// Флаг сборщика выводим из него, не меняя снимок уже установленного.
+fn hud_selected(sel: &Sel) -> bool {
+    !matches!(engine::st(sel, "hud"), "" | "off")
+}
+
+fn sync_hud(sel: &mut Sel, running: bool) -> bool {
+    let enabled = hud_selected(sel);
+    if enabled == engine::b(sel, "customlock") || (enabled && running) {
+        return false;
+    }
+    sel.insert("customlock".into(), enabled.into());
+    true
 }
 
 #[test]
 fn saved_choice_survives_restart() {
     let sel: Sel = serde_json::from_value(json!({"fog.off": true, "fov": 2.4})).unwrap();
+    assert!(keep_saved(&sel, "customlock", &json!(true)));
+    assert!(keep_saved(&sel, "customlock", &json!(false)));
+    assert!(!keep_saved(&sel, "customlock", &json!("true")));
     for (k, v) in [("mm.clean", json!(true)), ("tab.mm", json!(false)), ("gfx.r_citadel_upscaling", json!("1")), ("fog.off", json!(false)), ("fov", json!(2.35)), ("col.mmF", json!("#99ff99"))] {
         assert!(keep_saved(&sel, k, &v), "{k}");
     }
@@ -130,7 +149,7 @@ impl Main {
         }
         let mut sel = engine::default_sel();
         // новая установка: моды (Виндикта, тема, голос, HUD, полоска HP) не отмечены, их включают вручную
-        if eng.state.get("sel").is_none() && eng.state.get("applied").is_none() {
+        if !eng.state["sel"].is_object() && !eng.state["applied"].is_object() {
             let off = engine::off_sel();
             for (k, v) in sel.iter_mut() {
                 if k.starts_with("hud") || ["vin", "theme", "voice", "hpbar"].contains(&k.as_str()) {
@@ -139,7 +158,12 @@ impl Main {
             }
             engine::derive(&mut sel);
         }
-        let mut saved = eng.state.get("sel").and_then(Value::as_object).cloned().unwrap_or_default();
+        let mut saved = eng.state.get("sel").and_then(Value::as_object)
+            .or_else(|| eng.state.get("applied").and_then(Value::as_object)).cloned().unwrap_or_default();
+        // В неполном профиле не подставляем включённый HUD из default_sel().
+        if !saved.get("hud").is_some_and(Value::is_string) {
+            sel.insert("hud".into(), "off".into());
+        }
         engine::split_aim(&mut saved);
         if let Some(a) = eng.state.get_mut("applied").and_then(Value::as_object_mut) {
             engine::split_aim(a);
@@ -172,7 +196,9 @@ impl Main {
             }
         }
         let (tx, rx) = channel();
-        let running = Arc::new(AtomicBool::new(false));
+        let game_on = engine::game_running();
+        let hud_changed = sync_hud(&mut sel, game_on);
+        let running = Arc::new(AtomicBool::new(game_on));
         {
             let running = running.clone();
             let ctx = ctx.clone();
@@ -219,7 +245,7 @@ impl Main {
         let mode = m.hud_detect();
         m.sel.insert("hud.mode".into(), mode.into());
         // оба были включены ещё до этого правила: остаётся яркое освещение
-        if m.exclude("opt.brighterlighting") {
+        if m.exclude("opt.brighterlighting") || hud_changed {
             m.save_sel();
         }
         // моды из addons (в том числе от Deadlock Mod Manager) сами появляются в «Моих модах»
@@ -292,6 +318,28 @@ impl Main {
         self.changed(k);
     }
 
+    pub fn hud_enabled(&self) -> bool {
+        hud_selected(&self.sel)
+    }
+
+    pub fn toggle_hud(&mut self, on: bool) {
+        if on {
+            if self.game_on() || engine::game_running() {
+                return msg_err("Deadlock запущен. Закройте игру и повторите.");
+            }
+            let damage = match self.eng.state["hud_previous"].as_str() {
+                Some("hidden") => "hidden",
+                Some("vanilla") => "vanilla",
+                _ => "cumulative",
+            };
+            self.set("hud", damage);
+        } else {
+            self.eng.state["hud_previous"] = self.s("hud").into();
+            self.set("hud", "off");
+        }
+        self.save_sel();
+    }
+
     /// Выключает пункт, несовместимый с только что включённым, и говорит об этом окном.
     fn exclude(&mut self, key: &str) -> bool {
         let Some(off) = engine::exclude(&mut self.sel, key) else { return false };
@@ -331,11 +379,12 @@ impl Main {
                 self.sel.insert("hud".into(), hud.into());
             }
         } else if key == "hud" || key.starts_with("hud.") {
-            if key.starts_with("hud.") && self.s("hud") == "off" {
-                self.sel.insert("hud".into(), "cumulative".into());
-            }
             let d = self.hud_detect();
             self.sel.insert("hud.mode".into(), d.into());
+        }
+        if key == "hud" || key == "hud.mode" {
+            let running = self.game_on();
+            sync_hud(&mut self.sel, running);
         }
         if key == "gfx.preset" {
             let n = self.s("gfx.preset");
@@ -352,6 +401,11 @@ impl Main {
 
     pub fn cur_sel(&self) -> Sel {
         let mut s = self.sel.clone();
+        sync_hud(&mut s, self.game_on());
+        // У старого выключенного профиля отсутствие флага равнозначно false.
+        if !engine::b(&s, "customlock") && self.eng.state["applied"].get("customlock").is_none() {
+            s.remove("customlock");
+        }
         let fov = (self.f("fov") * 100.0).round() / 100.0;
         s.insert("fov".into(), json!(fov));
         engine::derive(&mut s);
@@ -367,6 +421,11 @@ impl Main {
         self.eng.save();
     }
 
+    /// Язык приложения сменили, а меню в игре собрано на прежнем.
+    pub fn lang_changed(&self) -> bool {
+        self.hud_enabled() && self.eng.state.get("applied_en").and_then(Value::as_bool).is_some_and(|v| v != crate::i18n::en())
+    }
+
     fn pending(&self) -> (String, Color32) {
         if self.eng.game.is_none() {
             return ("папка игры не найдена".into(), BAD);
@@ -375,7 +434,7 @@ impl Main {
             return (s.into(), WARN);
         }
         let Some(applied) = self.eng.state.get("applied") else { return ("приложением ещё ничего не применялось".into(), WARN) };
-        if applied != &Value::Object(self.cur_sel()) || self.custom_sig() != self.eng.state.get("applied_custom").cloned().unwrap_or(Value::Null) {
+        if applied != &Value::Object(self.cur_sel()) || self.custom_sig() != self.eng.state.get("applied_custom").cloned().unwrap_or(Value::Null) || self.lang_changed() {
             return ("есть неприменённые изменения".into(), WARN);
         }
         ("Готово, можно запускать Deadlock".into(), GOOD)
@@ -397,6 +456,7 @@ impl Main {
             o["enabled"] = false.into();
         }
         self.sel = engine::off_sel();
+        self.eng.state["hud_previous"] = Value::Null;
         self.bufs.clear();
         // в игре уже ничего нет: считаем выключенное состояние применённым
         self.eng.state["applied"] = Value::Object(self.cur_sel());
@@ -555,7 +615,7 @@ impl Main {
     /// Открывает «Оптимизацию» (угол обзора в «Удобствах») на группе, где лежит пункт.
     pub fn cfg_goto(&mut self, key: &str) {
         let g = crate::tabs::cfg_item(self, key).1;
-        self.tab = if g == "Угол обзора (FOV)" { 5 } else { 0 };
+        self.tab = if matches!(g, "Угол обзора (FOV)" | "Удобства") { 5 } else { 0 };
         self.find.clear();
         self.ctx.data_mut(|d| {
             d.insert_persisted(egui::Id::new(("vasu_group", g)), true);
@@ -718,11 +778,27 @@ impl Main {
         self.apply_sel(sel);
     }
 
+    fn hud_effects(&mut self) {
+        let migrated = sync_hud(&mut self.sel, false);
+        let received = self.b("customlock") && self.eng.take_hud_effects(&mut self.sel);
+        if migrated || received {
+            self.save_sel();
+        }
+        if received {
+            self.status = if crate::i18n::en() {
+                "HUD effect colours received. Press Apply before starting Deadlock."
+            } else {
+                "Цвета эффектов получены из HUD. Нажмите «Применить» перед запуском игры."
+            }.to_string();
+        }
+    }
+
     /// Обновление игры стёрло поставленное: внизу появится плашка, в игру само ничего не пишется.
     fn repair(&mut self) {
         if self.busy || engine::game_running() {
             return;
         }
+        self.hud_effects();
         self.lost = if !self.eng.state["applied"].is_object() {
             None
         } else if self.eng.wiped() {
@@ -756,7 +832,7 @@ impl Main {
             msg_info("Сначала запустите Deadlock и откройте реплей любого матча, потом нажмите «Проверить систему» снова.");
             return;
         }
-        ask("Проверить систему", "1. В Deadlock откройте реплей матча и ускорьте его кнопками скорости.\n2. Лимит FPS в игре должен быть выключен.\n3. Нажмите «Да», разрешите запрос Windows и сразу переключитесь в игру.\n\nЧерез 15 секунд начнётся замер, он идёт минуту. Потом вернитесь сюда за советом.", Act::Bench);
+        ask("Проверить систему", "1. В Deadlock откройте реплей матча и ускорьте его кнопками скорости.\n2. Лимит FPS в игре должен быть выключен.\n3. Нажмите «Да», разрешите запрос Windows и сразу переключитесь в игру.\n\nЧерез 15 секунд начнётся замер, он идёт минуту. Потом вернитесь сюда за результатами.", Act::Bench);
     }
 
     fn bench(&mut self) {
@@ -774,17 +850,15 @@ impl Main {
             Ok(v) => v,
             Err(e) => return msg_err(&e),
         };
-        let (mode, name) = crate::bench::advise(avg);
         let head = format!("{}: {avg:.0}\n{}: {low:.0}", tr("Средний FPS на реплее"), tr("1% низкий"));
-        if self.s("hud.mode") == mode {
-            msg_info(&format!("{head}\n\n{} «{}».", tr("У вас уже стоит советуемый режим"), tr(name)));
-        } else {
-            let text = format!("{head}\n\n{} «{}». {}", tr("Советую общий режим"), tr(name), tr("Поставить его? Ваш выбор пунктов HUD заменится, потом закройте игру и нажмите «Применить»."));
-            ask("Результат замера", &text, Act::Mode(mode));
-        }
+        msg_info(&head);
     }
 
     pub fn apply(&mut self) {
+        if self.busy || self.game_on() || engine::game_running() {
+            return;
+        }
+        self.hud_effects();
         let sel = self.cur_sel();
         self.apply_sel(sel);
     }
@@ -798,6 +872,13 @@ impl Main {
             msg_err("Папка Deadlock не найдена. Нажмите на надпись под логотипом, чтобы указать её.");
             return;
         }
+        // Быстрое применение модов и восстановление берут старый applied.
+        // Учитываем выключение HUD, не применяя остальные отложенные настройки.
+        if !self.hud_enabled() {
+            sel.insert("hud".into(), "off".into());
+            sel.insert("hud.mode".into(), "off".into());
+        }
+        sync_hud(&mut sel, false);
         self.busy = true;
         self.status.clear();
         let mut eng = self.eng.clone();
@@ -833,7 +914,7 @@ impl Main {
                     match r {
                         Ok(st) => {
                             self.lost = None;
-                            for k in ["owned", "first_run", "applied", "applied_custom", "cfg"] {
+                            for k in ["owned", "first_run", "applied", "applied_custom", "applied_en", "cfg"] {
                                 if let Some(v) = st.get(k) {
                                     self.eng.state[k] = v.clone();
                                 }
@@ -1005,7 +1086,12 @@ impl Main {
                 });
             });
             // оценка прироста FPS: рядом с названием, над строкой пути
-            let (a, l) = engine::estimate(&self.eng.pack, &self.cur_sel());
+            let mut estimate_sel = self.cur_sel();
+            if self.b("customlock") {
+                // Не учитываем сохранённый режим HUD++ в оценке FPS.
+                estimate_sel.insert("hud".into(), "off".into());
+            }
+            let (a, l) = engine::estimate(&self.eng.pack, &estimate_sel);
             let box_ = egui::Rect::from_min_size(egui::pos2(rect.left() + 206.0, rect.top() + 18.0), Vec2::new(320.0, 38.0));
             ui.scope_builder(egui::UiBuilder::new().max_rect(box_).layout(Layout::top_down(Align::Min)), |ui| {
                 ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Extend);
@@ -1205,7 +1291,6 @@ pub enum Act {
     Reset,
     Delete(Vec<String>),
     Bench,
-    Mode(&'static str),
     FixConflicts,
     /// перенесённые HUD-моды пересекаются с HUD++: номера этих модов
     ImportHud(Vec<String>),
@@ -1228,8 +1313,8 @@ fn voice_all_on(sel: &mut engine::Sel) {
 
 /// Коротко о версии для окна после обновления (русский, английский). При выходе новой версии заменить.
 const NEWS: (&str, &str) = (
-    "• AKella Vindicta в «EMVASU mods»: новый скин, винтовка, звуки и прицелы ульты на выбор. Каждую часть можно включить отдельно.\n• Одинаковое больше не спорит: включили скин или звук героя в одном моде, в других он выключится сам.\n• «Удобства» теперь отдельной вкладкой слева, там же поиск по настройкам.\n• Полоски здоровья на миникарте: четыре вида, свои цвета для союзников и врагов.\n• Наведите на «есть неприменённые изменения», чтобы увидеть список. «Сохранить cfg» сохраняет ваши gameinfo и video.txt.\n• «Сбросить» возвращает чистый gameinfo игры. Если обновление его стёрло, внизу появится предупреждение.",
-    "• AKella Vindicta in \"EMVASU mods\": a new skin, rifle, sounds and a choice of ult scopes. Each part has its own switch.\n• No more duplicates: turn on a hero's skin or sound in one mod and it turns off in the others.\n• \"Comfort\" is now its own tab on the left, with a settings search next to it.\n• Minimap health bars: four looks, separate colors for allies and enemies.\n• Hover over \"unapplied changes\" to see the list. \"Save cfg\" keeps your gameinfo and video.txt.\n• \"Reset\" restores the clean game gameinfo. If an update wipes it, a notice appears at the bottom.",
+    "• HUD++ и CustomLock теперь в одном окне. Закройте Deadlock, откройте «Удобства», включите HUD++ и нажмите «Применить».\n• В игре нажмите Esc → VASU+. Кнопки «−» и «+» меняют размер окна от 100 до 150%. Нажатие на процент вернёт 100%.\n• Перемещайте элементы HUD, в том числе активные предметы под прицелом. Цвета способностей, прокачки и активных предметов настраиваются отдельно.\n• В «Цветах» можно изменить стамину, колбу уровня, отметки попаданий в тело и голову. Для сфер душ и вспышки на враге нажмите «Передать», выйдите из игры и нажмите «Применить» в VASU+.\n• Добавлены музыка, граница дальности башен и метки лечебных закусок. Зум ульты Виндикты снова на вкладке FOV.",
+    "• HUD++ and CustomLock now share one menu. Close Deadlock, open Comfort, enable HUD++ and click Apply.\n• In game, press Esc → VASU+. Use − and + to resize the window from 100% to 150%. Click the percentage to return to 100%.\n• Move HUD elements, including active items under the crosshair. Set separate colors for abilities, upgrades and active items.\n• In Colors, adjust stamina, the level flask and body or head hit markers. For soul orbs and enemy hit flashes, click Send, exit the game and click Apply in VASU+.\n• The menu adds music, tower range and healing snack markers. Vindicta’s ult zoom is back under FOV.",
 );
 
 pub fn dlg_open() -> bool {
@@ -1273,7 +1358,7 @@ impl Main {
                         }
                         ui.add_space(6.0);
                         if pill_btn(ui, "Мой HUD-мод", ACC, ONACC, 15.0, Vec2::new(18.0, 7.0)).clicked() {
-                            self.set("hud", "off");
+                            self.toggle_hud(false);
                             close = true;
                         }
                     } else if let Some(a) = act {
@@ -1296,7 +1381,6 @@ impl Main {
             Some(Act::Reset) => self.reset_all(),
             Some(Act::Delete(ids)) => crate::db::delete_items(self, &ids),
             Some(Act::Bench) => self.bench(),
-            Some(Act::Mode(m)) => self.set("hud.mode", m),
             Some(Act::FixConflicts) => {
                 self.eng.state["autofix"] = true.into();
                 self.apply_mods();

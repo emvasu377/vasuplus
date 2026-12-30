@@ -71,7 +71,11 @@ fn tree(b: &[u8]) -> R<(usize, Vec<Entry>)> {
 
 pub fn read(path: &str) -> R<Files> {
     let b = fs::read(path).map_err(|e| format!("{path}: {e}"))?;
-    let (ds, ents) = tree(&b)?;
+    read_bytes(&b)
+}
+
+pub fn read_bytes(b: &[u8]) -> R<Files> {
+    let (ds, ents) = tree(b)?;
     let mut files = Files::new();
     for e in ents {
         if e.arch != 0x7FFF {
