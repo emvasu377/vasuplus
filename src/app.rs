@@ -90,6 +90,7 @@ pub struct Main {
     repairing: bool,
     /// идёт замер FPS
     pub benching: bool,
+    hud_sample: Option<crate::bench::HudSample>,
     cfg_seen: bool,
 }
 
@@ -199,45 +200,52 @@ impl Main {
         let game_on = engine::game_running();
         let hud_changed = sync_hud(&mut sel, game_on);
         let running = Arc::new(AtomicBool::new(game_on));
-        {
-            let running = running.clone();
-            let ctx = ctx.clone();
-            std::thread::spawn(move || loop {
-                let r = engine::game_running();
-                if running.swap(r, Ordering::Relaxed) != r {
-                    ctx.request_repaint();
-                }
-                std::thread::sleep(std::time::Duration::from_secs(5));
-            });
-        }
-        // gameinfo.gi изменился или игру закрыли: проверить, не слетело ли поставленное
+        // Один наблюдатель. В игре ждём сигнал выхода без опроса процессов и файлов.
         {
             let (tx, ctx, running, gi) = (tx.clone(), ctx.clone(), running.clone(), eng.gi.clone());
             let game_pak = format!("{}/pak01_dir.vpk", eng.citadel);
             std::thread::spawn(move || {
                 let mut last = None;
+                let mut check_release = true;
+                let delay = std::time::Duration::from_secs(5);
                 loop {
+                    let process = win::game_pid();
+                    let playing = !matches!(process, Ok(None));
+                    if running.swap(playing, Ordering::Relaxed) != playing {
+                        ctx.request_repaint();
+                    }
+                    if playing {
+                        last = None;
+                        if let Ok(Some(pid)) = process {
+                            if win::wait_for_game_exit(pid) { continue; }
+                        }
+                        // No synchronize permission, snapshot failure, or a launch race.
+                        std::thread::sleep(delay);
+                        continue;
+                    }
+                    if check_release {
+                        check_release = false;
+                        let (tx, ctx) = (tx.clone(), ctx.clone());
+                        std::thread::spawn(move || {
+                            if let Some(u) = engine::newer_release() {
+                                Main::post(&tx, &ctx, move |m| m.update = Some(u));
+                            }
+                        });
+                    }
                     let mtime = |p: &str| std::fs::metadata(p).and_then(|m| m.modified()).ok();
-                    let now = Some((mtime(&gi), mtime(&game_pak), running.load(Ordering::Relaxed)));
+                    let now = Some((mtime(&gi), mtime(&game_pak)));
                     if now != last {
                         last = now;
                         Main::post(&tx, &ctx, Main::repair);
                     }
-                    std::thread::sleep(std::time::Duration::from_secs(10));
+                    std::thread::sleep(delay);
                 }
             });
         }
         let tex = Tex { side_logo: blended(ctx, 176, SIDE, 1.0), wordmark: wordmark(ctx) };
-        let mut m = Main { eng, sel, tab: 0, find: String::new(), busy: false, status: String::new(), prog: 0.0, tx, rx, running, tex, bufs: HashMap::new(),
+        let hud_sample = crate::bench::HudSample::load(&eng.citadel);
+        let mut m = Main { eng, sel, hud_sample, tab: 0, find: String::new(), busy: false, status: String::new(), prog: 0.0, tx, rx, running, tex, bufs: HashMap::new(),
             db: db::Db::default(), mods_ver: 0, conf: HashMap::new(), conf_ver: u64::MAX, ctx: ctx.clone(), asked: false, detail: None, view3d: None, update: None, lost: None, repairing: false, benching: false, cfg_seen: false };
-        {
-            let (tx, ctx) = (m.tx.clone(), ctx.clone());
-            std::thread::spawn(move || {
-                if let Some(u) = engine::newer_release() {
-                    Main::post(&tx, &ctx, move |m| m.update = Some(u));
-                }
-            });
-        }
         if let Ok(t) = std::env::var("MYLOCK_TAB") {
             m.tab = TABS.iter().position(|x| x.0 == t).unwrap_or(0);
         }
@@ -1086,20 +1094,27 @@ impl Main {
                 });
             });
             // оценка прироста FPS: рядом с названием, над строкой пути
-            let mut estimate_sel = self.cur_sel();
-            if self.b("customlock") {
-                // Не учитываем сохранённый режим HUD++ в оценке FPS.
-                estimate_sel.insert("hud".into(), "off".into());
-            }
-            let (a, l) = engine::estimate(&self.eng.pack, &estimate_sel);
+            let selected = self.cur_sel();
+            let sample = self.hud_sample.filter(|s| s.matches(&self.eng.state));
+            let ((a, l), measured) = crate::bench::hud_estimate(&self.eng.pack, selected, sample);
             let box_ = egui::Rect::from_min_size(egui::pos2(rect.left() + 206.0, rect.top() + 18.0), Vec2::new(320.0, 38.0));
             ui.scope_builder(egui::UiBuilder::new().max_rect(box_).layout(Layout::top_down(Align::Min)), |ui| {
                 ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Extend);
                 ui.spacing_mut().item_spacing = Vec2::new(10.0, 1.0);
-                ui.label(t("Оценка прироста FPS по данным сайта", 12.0, MUT));
+                let caption = if measured.is_some() {
+                    "Оценка FPS · CompLock + замер HUD"
+                } else if self.b("customlock") && self.hud_enabled() {
+                    "Оценка FPS · без учёта нового HUD"
+                } else {
+                    "Оценка прироста FPS по данным сайта"
+                };
+                let label = ui.label(t(caption, 12.0, MUT));
+                if let Some(s) = measured {
+                    label.on_hover_text(s.detail());
+                }
                 ui.horizontal(|ui| {
-                    ui.label(tb(format!("{:+.1}% среднее", a * 100.0), 15.0, GOOD));
-                    ui.label(tb(format!("{:+.1}% 1% low", l * 100.0), 15.0, GOOD));
+                    ui.label(tb(format!("{:+.1}% среднее", a * 100.0), 15.0, if a < 0.0 { WARN } else { GOOD }));
+                    ui.label(tb(format!("{:+.1}% 1% low", l * 100.0), 15.0, if l < 0.0 { WARN } else { GOOD }));
                 });
             });
             if self.busy && self.prog > 0.0 {
@@ -1313,8 +1328,8 @@ fn voice_all_on(sel: &mut engine::Sel) {
 
 /// Коротко о версии для окна после обновления (русский, английский). При выходе новой версии заменить.
 const NEWS: (&str, &str) = (
-    "• HUD++ и CustomLock теперь в одном окне. Закройте Deadlock, откройте «Удобства», включите HUD++ и нажмите «Применить».\n• В игре нажмите Esc → VASU+. Кнопки «−» и «+» меняют размер окна от 100 до 150%. Нажатие на процент вернёт 100%.\n• Перемещайте элементы HUD, в том числе активные предметы под прицелом. Цвета способностей, прокачки и активных предметов настраиваются отдельно.\n• В «Цветах» можно изменить стамину, колбу уровня, отметки попаданий в тело и голову. Для сфер душ и вспышки на враге нажмите «Передать», выйдите из игры и нажмите «Применить» в VASU+.\n• Добавлены музыка, граница дальности башен и метки лечебных закусок. Зум ульты Виндикты снова на вкладке FOV.",
-    "• HUD++ and CustomLock now share one menu. Close Deadlock, open Comfort, enable HUD++ and click Apply.\n• In game, press Esc → VASU+. Use − and + to resize the window from 100% to 150%. Click the percentage to return to 100%.\n• Move HUD elements, including active items under the crosshair. Set separate colors for abilities, upgrades and active items.\n• In Colors, adjust stamina, the level flask and body or head hit markers. For soul orbs and enemy hit flashes, click Send, exit the game and click Apply in VASU+.\n• The menu adds music, tower range and healing snack markers. Vindicta’s ult zoom is back under FOV.",
+    "• Убрали двойную заливку колбы уровня. Выбранный цвет применяется к штатному индикатору, а уровень жидкости меняется вместе с прогрессом героя.\n• HUD++ пропускает повторную окраску неизменившихся элементов. Обновления таймеров и перезарядок распределены по времени.\n• VASU+ меньше обращается к системе во время игры.\n\nЧтобы обновить установленный HUD++, закройте Deadlock и нажмите «Применить» в VASU+. Ваши настройки сохранятся.",
+    "• Fixed the overlapping level flask. Your color now tints the game’s own fill, which follows your hero’s level progress.\n• HUD++ skips redundant color updates and spreads out timer and item cooldown updates.\n• VASU+ does less background work while Deadlock is running.\n\nTo update your installed HUD++, close Deadlock and click Apply in VASU+. Your settings will be kept.",
 );
 
 pub fn dlg_open() -> bool {

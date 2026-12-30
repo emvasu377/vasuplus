@@ -1,6 +1,6 @@
 [package]
 name = "vasu"
-version = "1.5.7"
+version = "1.5.8"
 edition = "2021"
 license = "GPL-3.0-only"
 description = "VASU+: установка оптимизаций и модов Deadlock"
@@ -25,6 +25,7 @@ serde_json = { version = "1", features = ["preserve_order"] }
 rand = "0.9"
 flate2 = "1"
 sevenz-rust2 = { version = "0.27.0", default-features = false }
+windows-sys = { version = "0.61.2", features = ["Win32_Foundation", "Win32_System_Diagnostics_ToolHelp", "Win32_System_Threading"] }
 
 [build-dependencies]
 winresource = "0.1"

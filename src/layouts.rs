@@ -409,6 +409,61 @@ fn laco(data: &[u8]) -> Option<Vec<u8>> {
     vres::blocks(data).into_iter().find(|(k, _)| k == "LaCo").map(|(_, b)| b)
 }
 
+// Build on the installed game's tree. Only take the refresh wrappers and
+// on-demand stats and three includes from classic HUD++, never its old HUD or ability layouts.
+pub fn rate_layout(stock: &[u8], classic: &[u8]) -> Option<Vec<u8>> {
+    fn node<'a>(v: &'a Kv, key: &str) -> Option<&'a Kv> {
+        if ident(v, "").as_deref() == Some(key) { return Some(v); }
+        kids(v).into_iter().find_map(|c| node(c, key))
+    }
+    fn wrap(v: &mut Kv, template: &Kv, name: &str, targets: &[&str]) -> Option<()> {
+        if let Some(Kv::Arr(a)) = get_mut(v, "vecChildren") {
+            if let Some(i) = a.iter().position(|c| ident(c, "").as_deref() == Some(targets[0])) {
+                let range = i..i + targets.len();
+                for (c, id) in a.get(range.clone())?.iter().zip(targets) {
+                    if ident(c, "").as_deref() != Some(*id) { return None; }
+                }
+                let mut src = node(template, &format!("#HudppRateSrc_{name}"))?.clone();
+                let mir = node(template, &format!("#HudppRateMir_{name}"))?.clone();
+                let Kv::Arr(k) = get_mut(&mut src, "vecChildren")? else { return None };
+                k.retain(|c| text(c, "eType") == "PANEL_ATTRIBUTE");
+                k.extend(a.drain(range));
+                a.splice(i..i, [src, mir]);
+                return Some(());
+            }
+        }
+        kids_mut(v).into_iter().find_map(|c| wrap(c, template, name, targets))
+    }
+    let (format, mut data) = parse(&laco(stock)?)?;
+    let (_, old) = parse(&laco(classic)?)?;
+    let template = get(get(&old, "m_AST")?, "m_pRoot")?;
+    let root = get_mut(get_mut(&mut data, "m_AST")?, "m_pRoot")?;
+    let Kv::Arr(nodes) = get_mut(root, "vecChildren")? else { return None };
+    if nodes.iter().any(|n| text(n, "eType") == "SCRIPTS") { return None; }
+    let styles = nodes.iter_mut().find(|n| text(n, "eType") == "STYLES")?;
+    let Kv::Arr(sheets) = get_mut(styles, "vecChildren")? else { return None };
+    sheets.push(node(template, "include panorama/styles/hudpp_rate.vcss")?.clone());
+    let mut scripts = node(template, "SCRIPTS")?.clone();
+    let Kv::Arr(list) = get_mut(&mut scripts, "vecChildren")? else { return None };
+    list.retain(|n| matches!(ident(n, "").as_deref(), Some("include panorama/scripts/hudpp_rate.vjs" | "include panorama/scripts/hudpp_stats.vjs")));
+    if list.len() != 2 { return None; }
+    let pos = nodes.iter().position(|n| text(n, "eType") == "STYLES")?;
+    nodes.insert(pos + 1, scripts);
+    let hud = nodes.iter_mut().find(|n| text(n, "name") == "CitadelHud")?;
+    let core = kids_mut(hud).into_iter().find(|n| text(n, "name") == "Panel")?;
+    let stats = kids_mut(core).into_iter().find(|c| ident(c, "").as_deref() == Some("#hudActivePlayerStats"))?;
+    if text(stats, "name") != "CitadelHudActivePlayerStats"
+        || kids(stats).iter().any(|q| text(q,"eType") != "PANEL_ATTRIBUTE") { return None; }
+    *get_mut(stats, "name")? = Kv::Str("Panel".into());
+    adopt(core, node(template, "#HudppRateNull")?.clone());
+    wrap(core, template, "top", &["#TopBar"])?;
+    wrap(core, template, "map", &["#minimap_persp", "#ZiplineBoostIcon", "#hud_aura_modifiers"])?;
+    wrap(core, template, "low", &["#DataFeed", "#StatsAndModsContainer", "#AbilitiesContainer"])?;
+    let mut bl = vres::blocks(stock);
+    bl.iter_mut().find(|(k, _)| k == "LaCo")?.1 = write(&format, &data);
+    Some(vres::container(stock, &bl))
+}
+
 /// Подгоняет макеты пака под макеты игры. Что не удалось прочитать — убирает из пака (игра возьмёт
 /// свой макет и точно запустится). Возвращает (добавлено панелей, убрано макетов).
 pub fn fix(files: &mut vpk::Files, game: &vpk::Files) -> (usize, usize) {

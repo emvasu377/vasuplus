@@ -3,11 +3,11 @@
 var vasu = (function () {
     "use strict";
     var ru = __VASU_RU__, hasVoice = __VASU_VOICE__, liveZoom = __VASU_ZOOM__;
-    var last = {}, prevTime = null, sent = {};
+    var last = {}, sent = {};
     var sounds = [
         [120, "tt_0200_small_camps", "2:00  Малые лагеря", "2:00  Small camps"],
         [180, "tt_0300_boxes_and_statues", "3:00  Ящики и статуи", "3:00  Boxes and statues"],
-        [300, "tt_0500_bridge_melee_medium", "5:00  Усиление на мосту", "5:00  Bridge buff"],
+        [300, "tt_0500_bridge_melee_medium", "5:00  Руны на мостах и крипы ближнего боя", "5:00  Bridge buffs and melee troopers"],
         [480, "tt_0800_large_camps_and_sinners", "8:00  Большие лагеря и грешники", "8:00  Large camps and Sinners"]
     ];
     // number settings: lowest, highest, step
@@ -103,7 +103,7 @@ var vasu = (function () {
         g_minimap: ["minimap", "minimaploc"], g_health: ["health", "stamina"], hpbar: ["health"],
         g_souls: ["souls"], g_chat: ["chat"], g_feed: ["killfeed"]
     };
-    var localElements = ["g_stats", "g_damage", "music", "vasuNotice", "itemcd"];
+    var localElements = ["g_stats", "g_damage", "music", "itemcd"];
     localElements.forEach(function (id) { HEX.push("element_" + id); });
     function elementColours(menu, key, ids) {
         function redraw() {
@@ -120,16 +120,30 @@ var vasu = (function () {
                 groupRow(menu, "element_" + id, WID[id].name, redraw);
         });
     }
+    var elementKeys = localElements.map(function (id) { return "element_" + id; });
+    var elementSets = {};
     function elementTints(s) {
-        localElements.forEach(function (id) {
-            var key = "element_" + id, v = s[key], w = WID[id];
-            if (!w || (!v && !tints[key])) return;
-            var panels = w.game ? gpPanels(w) : [ws[id] && ws[id].slot];
-            panels.forEach(function (p) {
-                if (valid(p)) setStyle(p, "washColor", v || null, key, "#FFFFFF");
-            });
-            tints[key] = !!v;
-        });
+        for (var i = 0; i < localElements.length; i++) {
+            var id = localElements[i], key = elementKeys[i], v = s[key], old = elementSets[key];
+            if (!v && !old) continue;
+            var w = WID[id], ps = v && w && w.game ? gpPanels(w) : null;
+            if (!ps) {
+                var slot = v && w && ws[id] && ws[id].slot;
+                if (!ok(slot)) slot = null;
+                if (old && old.v === v && (old.ps[0] || null) === slot) continue;
+                ps = slot ? [slot] : [];
+            }
+            var n = ps.length, j = 0;
+            if (old && old.v === v && old.ps.length === n) {
+                while (j < n && old.ps[j] === ps[j] && ok(ps[j])) j++;
+                if (j === n) continue;
+            }
+            // Editor scans may return several live copies, in a different order.
+            var list = [];
+            for (j = 0; j < n; j++) if (ok(ps[j])) list.push([ps[j], "washColor", v, "#FFFFFF"]);
+            styleList(key, list);
+            if (v) elementSets[key] = { v: v, ps: ps.slice() }; else delete elementSets[key];
+        }
     }
     var pages = {
         vhud: function (b) {
@@ -185,7 +199,7 @@ var vasu = (function () {
             u.toggle("mmClean", tr("Упрощённая миникарта", "Simplified minimap"), tr("Без подложки, рамки и конусов обзора.", "No backing, frame or view cones."));
             featRow(b, "bats", tr("Лечебные закуски на карте", "Healing snacks on the map"));
             timersPage(b, u);
-            u.reset(timersReset);
+            u.reset();
         },
         vxh: function (b) {
             var u = ui(b), s = u.s;
@@ -278,11 +292,16 @@ var vasu = (function () {
             u.reset(function () { var d = colDefaults(); gids.forEach(function (g) { cfg.col[g] = d[g]; partCache[g] = null; delete pickOpen["vasu_g_" + g]; }); });
         },
         vvoice: function (b) {
+            if (!hasVoice) {
+                section(b, tr("Голосовые напоминания", "Voice reminders"), true,
+                    tr("Включи озвучку таймеров в VASU+ и примени настройки.", "Enable timer voice reminders in VASU+ and apply the settings."));
+                return;
+            }
             var u = ui(b);
             section(b, tr("Голосовые напоминания", "Voice reminders"), true, tr("Голос заранее говорит, что появится на карте.", "A voice tells you what is about to appear on the map."));
             u.toggle("voice", tr("Включить голос", "Voice on"));
             u.slider("lead", tr("Заранее", "Lead time"), tr(" с", " s"));
-            sounds.forEach(function (a) { u.toggle("v" + a[0], a[ru ? 2 : 3]); });
+            sounds.forEach(function (a) { u.toggle("v" + a[0], tr(a[2], a[3])); });
             u.reset();
         }
     };
@@ -357,13 +376,24 @@ var vasu = (function () {
     var xh = null, xhAt = 0, xhSig = "", demoTok = 0;
     // Keep the game's timing, transforms and any installed hit-marker geometry.
     // Source 2 switches the children on the same frame as the shot, even for short flashes.
+    // Cache stable subtrees only. Never cache cooldowns, colours or visibility.
+    var paintNodes = {};
+    function paintChildren(key, parent, cls, rescan) {
+        if (!ok(parent)) return [];
+        var c = paintNodes[key], now = Date.now(), n = parent.GetChildCount ? parent.GetChildCount() : 0;
+        if (c && c.parent === parent && c.n === n && c.list.every(ok) &&
+            (c.list.length && !rescan || now < c.retry)) return c.list;
+        var list = byClass(parent, cls);
+        paintNodes[key] = {parent: parent, n: n, list: list, retry: now + (list.length && rescan || 2000)};
+        return list;
+    }
     function nativeHits(s) {
         var on = !!s.hitTint && !s.xh;
         if (HUD_P.BHasClass("VasuHitTint") !== on) HUD_P.SetHasClass("VasuHitTint", on);
         if (!on) return;
         var root = byId("hit_markers");
         if (!ok(root)) return;
-        byClass(root, "hit_marker").forEach(function (p) {
+        paintChildren("hits", root, "hit_marker").forEach(function (p) {
             function layer(cls, hex) {
                 var v = p.FindChildTraverse(cls);
                 if (!ok(v)) v = mk(p, cls, cls, {});
@@ -406,92 +436,180 @@ var vasu = (function () {
         var h = 60 * (mx === c[0] ? ((c[1] - c[2]) / d + 6) % 6 : mx === c[1] ? (c[2] - c[0]) / d + 2 : (c[0] - c[1]) / d + 4);
         return [Math.round(h + 202) % 360 + "deg", "1", "1"];
     }
-    var tints = {};
+    // Use CustomLock's own record so a cleared style or a replacement can be repainted.
     function tint(tag, p, key, v, neutral) {
-        if (!v && !tints[tag]) return;
-        tints[tag] = !!v; setStyle(p, key, v || null, "vasu_" + tag, neutral);
+        tag = "vasu_" + tag;
+        var t = touched[tag];
+        if (!v || !p) {
+            if (t) {
+                if (ok(t.p)) setStyle(t.p, key, null, tag, neutral);
+                else delete touched[tag];
+            }
+        } else if (!t || t.p !== p || t.v !== v || t.key !== key) setStyle(p, key, v, tag, neutral);
     }
-    // own list of cards: CustomLock empties its one while its ult timers are off, and the colours must still come off then
-    var cards = [];
+
+    // Keep live cards while tickUlt has emptied its own list. Reuse its scan when available.
+    var cards = [], cardIndex = {}, cardSource, streak = {};
     function cardList() {
-        cards = cards.filter(function (e) { return ok(e.card); });
-        ultFind().forEach(function (u) {
-            if (ok(u.pl) && !cards.some(function (e) { return e.card === u.pl; })) cards.push({ card: u.pl, parts: {} });
-        });
-        return cards;
+        var list = ultFind();
+        if (list === cardSource && list.length === cardList.count) return;
+        cardSource = list; cardList.count = list.length;
+        for (var i = 0; i < list.length; i++) {
+            var p = list[i].pl;
+            if (!ok(p)) continue;
+            var id = pidOf(p);
+            if (!cardIndex[id]) {
+                var e = { card: p, id: id, parts: {} };
+                cards.push(e); cardIndex[id] = e;
+            }
+        }
+    }
+    function cardPart(e, cls, root, named) {
+        var p = e.parts[cls];
+        if (!ok(p)) p = e.parts[cls] = !root ? null : named ? root.FindChildTraverse(cls) : byClass(root, cls)[0];
+        if (p) e.live.push(p); else e.missing = true;
+        return p;
+    }
+    function paintCard(e, s, now) {
+        var card = e.card, i = e.id, team = s && (s.cT1 || s.cT2 || s.cB1 || s.cB2) ? teamOf(card) : "";
+        var plate = team === "team1" ? s.cT1 : team === "team2" ? s.cT2 : "";
+        var coin = team === "team1" ? s.cB1 : team === "team2" ? s.cB2 : "";
+        var ks = s && s.cKs, kill = !!(plate || ks) && card.BHasClass("KillStreak"), hot = kill && ks;
+        var dead = !!(coin || hot) && card.BHasClass("Dead"), low = !!coin && card.BHasClass("healthLow");
+        if (s && e.plate === plate && e.coin === coin && e.ks === ks && e.kill === kill &&
+            e.dead === dead && e.low === low && (!e.missing || now < e.retry) && e.live.every(ok)) return;
+
+        e.live = []; e.missing = false;
+        var bg = !dead && (hot || coin) && cardPart(e, "HeroContentsCoinBackground", card);
+        var souls = hot ? streak.plate : kill ? "" : plate;
+        tint("souls" + i, souls && cardPart(e, "SoulsValueContainer", card), "backgroundColor", souls);
+        tint("coin" + i, bg, "washColor", dead ? "" : hot ? streak.coin : coin);
+        tint("coinLit" + i, bg, "brightness", coin && !dead ? "1.2" : "", "1");
+        tint("rim" + i, coin && cardPart(e, "HeroContentsCoinInnerBorder", card), "washColor", coin);
+        tint("face" + i, coin && !low && cardPart(e, "HeroImageBackground", card), "backgroundColor", low ? "" : coin);
+        if (ks || e.ks) {
+            var fire = ks && cardPart(e, "KillStreakParticlePanel", card, true);
+            var label = ks && cardPart(e, "KillStreakText", card, true);
+            tint("fireHue" + i, fire, "hueRotation", ks && streak.f[0], "0deg");
+            tint("fireSat" + i, fire, "saturation", ks && streak.f[1], "1");
+            tint("fireLit" + i, fire, "brightness", ks && streak.f[2], "1");
+            tint("KillStreakNum" + i, label && cardPart(e, "KillStreakNum", label), "color", ks);
+            tint("KillStreakLabel" + i, label && cardPart(e, "KillStreakLabel", label), "color", ks);
+        }
+        e.plate = plate; e.coin = coin; e.ks = ks; e.kill = kill; e.dead = dead; e.low = low;
+        e.retry = now + 1000;
+    }
+    var scores = [];
+    function scoreColours(a, b) {
+        if (!a && !b && !scores.length) return;
+        // One search for both teams, including hidden copies. Track by panel, never by position.
+        var next = a || b ? paintChildren("scores", byId("TopBar"), "ScoreBG", 5000) : [];
+        var i, p;
+        if (next !== scores) {
+            for (i = 0; i < scores.length; i++) {
+                p = scores[i];
+                if (next.indexOf(p) < 0) tint("score" + pidOf(p), null, "washColor", "");
+            }
+            scores = next;
+        }
+        for (i = 0; i < scores.length; i++) {
+            p = scores[i];
+            var team = teamOf(p, 40);
+            tint("score" + pidOf(p), p, "washColor", team === "team1" ? a : team === "team2" ? b : "");
+        }
+    }
+    // Preserve the game's frame, clipping and level progress. The original
+    // fill is mint (#78ffc9). Compensate for its RGB before multiplying by
+    // washColor, using one brightness factor to keep all channels in range.
+    function jarTint(hex) {
+        var c = rgb(hex);
+        c[0] *= 255 / 120;
+        c[2] *= 255 / 201;
+        var gain = Math.max(1, Math.max.apply(null, c) / 255);
+        return ["#" + c.map(function (v) {
+            return ("0" + Math.round(v / gain).toString(16)).slice(-2);
+        }).join(""), gain.toFixed(4)];
     }
     function levelJar(hex) {
-        if (!hex && !levelJar.on) return;
-        levelJar.on = !!hex;
+        if (!hex && !levelJar.hex) return;
+        var parts = hex ? paintChildren("level", HUD_P, "SoulsLevelImages", 10000) : [];
+        if (hex && !parts.length) {
+            var frame = byId("SoulsFrame"), fillPanel = byId("SoulsFill");
+            if (levelJar.frame !== frame || levelJar.fill !== fillPanel || !levelJar.fallback) {
+                levelJar.frame = frame; levelJar.fill = fillPanel;
+                levelJar.fallback = [frame, fillPanel];
+            }
+            parts = levelJar.fallback;
+        }
+        if (hex === levelJar.hex && parts === levelJar.parts) return;
+        if (hex && hex !== levelJar.hex) levelJar.tint = jarTint(hex);
         var list = [];
-        // There can be hidden copies of PlayerLevel. Tint every live instance.
-        var parts = byClass(HUD_P, "SoulsLevelImages");
-        if (!parts.length) parts = [byId("SoulsFrame"), byId("SoulsFill")];
-        parts.forEach(function (p) {
-            if (!ok(p) || (p.id !== "SoulsFrame" && p.id !== "SoulsFill")) return;
-            // The game image is green. A wash multiplies RGB, so use its alpha
-            // as a silhouette. Keep the frame, the level text and the XP clip.
-            var fill = p.id === "SoulsFill", layer = p.FindChildTraverse("VasuJarInk");
-            if (!hex) { if (ok(layer)) layer.style.visibility = "collapse"; return; }
-            if (!ok(layer)) layer = mk(p, "VasuJarInk", "", {
-                width: "52px", height: "51px", horizontalAlign: "center", verticalAlign: "bottom",
-                marginBottom: fill ? "0px" : "4px", opacity: fill ? "1" : "0.45",
-                opacityMask: 'url("s2r://panorama/images/hud/core/spirit_jar_fill_png.vtex")'
-            });
-            if (layer._vasuTint !== hex) { layer.style.backgroundColor = hex; layer._vasuTint = hex; }
-            layer.style.visibility = "visible";
-            if (fill) list.push([p, "opacity", "0.9", "0.4"]);
-        });
+        for (var i = 0; i < parts.length; i++) {
+            var p = parts[i];
+            if (!ok(p)) continue;
+            if (p.id === "SoulsFrame") list.push([p, "washColor", hex, "none"]);
+            if (p.id === "SoulsFill") {
+                list.push([p, "washColor", levelJar.tint[0], "none"]);
+                list.push([p, "brightness", levelJar.tint[1], "1"]);
+                list.push([p, "opacity", "0.9", "0.4"]);
+            }
+        }
         styleList("vasuLevelJar", list);
+        levelJar.hex = hex; levelJar.parts = parts;
     }
     function colours(s) {
         elementTints(s);
         levelJar(s.cLv);
-        var any = s.cT1 || s.cT2 || s.cB1 || s.cB2 || s.cKs || s.cSi || s.cRl;
-        if (!any && !colours.on) return;
-        colours.on = !!any;
-        var f = s.cKs ? flame(s.cKs) : ["", "", ""];
-        cardList().forEach(function (e) {
-            var card = e.card, i = pidOf(card);      // tags go by panel: by place, a list that shifts takes the colour off its neighbour
-            var team = teamOf(card), one = team === "team1", two = team === "team2";
-            var plate = one ? s.cT1 : two ? s.cT2 : "", coin = one ? s.cB1 : two ? s.cB2 : "", hot = s.cKs && card.BHasClass("KillStreak"), dead = card.BHasClass("Dead");
-            function part(cls) { var c = e.parts; if (!ok(c[cls])) c[cls] = byClass(card, cls)[0]; return c[cls]; }
-            function named(id) { var c = e.parts; if (!ok(c[id])) c[id] = card.FindChildTraverse(id); return c[id]; }
-            tint("souls" + i, part("SoulsValueContainer"), "backgroundColor", hot ? lighter(s.cKs, 0.55) : card.BHasClass("KillStreak") ? "" : plate);
-            tint("coin" + i, part("HeroContentsCoinBackground"), "washColor", dead ? "" : hot ? lighter(s.cKs, 0.4) : coin);
-            tint("coinLit" + i, part("HeroContentsCoinBackground"), "brightness", coin && !dead ? "1.2" : "", "1");      // the game lights your own coin three times as bright
-            tint("rim" + i, part("HeroContentsCoinInnerBorder"), "washColor", coin);
-            tint("face" + i, part("HeroImageBackground"), "backgroundColor", card.BHasClass("healthLow") ? "" : coin);
-            if (!s.cKs && !tints["fireHue" + i]) return;
-            var fire = named("KillStreakParticlePanel");
-            tint("fireHue" + i, fire, "hueRotation", f[0], "0deg"); tint("fireSat" + i, fire, "saturation", f[1], "1"); tint("fireLit" + i, fire, "brightness", f[2], "1");
-            ["KillStreakNum", "KillStreakLabel"].forEach(function (c) { tint(c + i, byClass(named("KillStreakText"), c)[0], "color", s.cKs); });
-        });
-        [["team1", s.cT1], ["team2", s.cT2]].forEach(function (q) {
-            if (!q[1] && !tints[q[0] + "0"]) return;
-            byClass(byId("TopBar"), q[0]).forEach(function (t, i) { tint(q[0] + i, byClass(t, "ScoreBG")[0], "washColor", q[1]); });
-        });
-        tint("parry", byId("parry_unavailable"), "washColor", s.cSi);
-        tint("reload", byId("attackDelayedReloading"), "washColor", s.cRl);
+        var topOn = s.cT1 || s.cT2 || s.cB1 || s.cB2 || s.cKs;
+        if (topOn || cards.length) {
+            var now = Date.now();
+            if (s.cKs && streak.hex !== s.cKs)
+                streak = { hex: s.cKs, f: flame(s.cKs), plate: lighter(s.cKs, 0.55), coin: lighter(s.cKs, 0.4) };
+            if (topOn) cardList();
+            for (var i = cards.length - 1; i >= 0; i--) {
+                var e = cards[i];
+                if (topOn && ok(e.card)) paintCard(e, s, now);
+                else { paintCard(e, null, now); delete cardIndex[e.id]; cards.splice(i, 1); cardSource = null; }
+            }
+        }
+        scoreColours(s.cT1, s.cT2);
+        if (s.cSi || colours.si) tint("parry", s.cSi && byId("parry_unavailable"), "washColor", s.cSi);
+        if (s.cRl || colours.rl) tint("reload", s.cRl && byId("attackDelayedReloading"), "washColor", s.cRl);
+        if (s.cSi !== colours.si || s.cRl !== colours.rl) {
+            colours.si = s.cSi; colours.rl = s.cRl;
+            if (quick.on) quickColours(s);
+        }
         if ((s.cSi || s.cRl) && !quick.on) { quick.on = true; quick(); }
+    }
+    function airTint(id, cls, hex) {
+        var p = hex && byId(id), active = p && p.BHasClass("depleted");
+        tint(cls, active && paintChildren(id, p, cls)[0], "washColor", active && hex);
+    }
+    function reloading(p) { return p.BHasClass("reloading"); }
+    function quickColours(s) {
+        if (s.cSi || quick.si) {
+            airTint("air_jumps", "air_move_icon--jump", s.cSi);
+            airTint("air_dashes", "air_move_icon--dash", s.cSi);
+        }
+        if (s.cRl || quick.rl) {
+            var bar = s.cRl && byId("attack_delayed_progress_bar");
+            tint("ring", bar, "borderColor", bar && upFind(bar, reloading, 6) && s.cRl);
+        }
+        quick.si = s.cSi; quick.rl = s.cRl;
     }
     // these show for a second or less, so they are followed ten times a second, and only while they have a colour
     function quick() {
         if (!running || !ok(HUD_P)) { quick.on = false; return; }
-        var s = cfg.vasu, bar = byId("attack_delayed_progress_bar");
-        [["air_jumps", "air_move_icon--jump"], ["air_dashes", "air_move_icon--dash"]].forEach(function (q) {
-            var p = byId(q[0]); if (ok(p)) tint(q[1], byClass(p, q[1])[0], "washColor", p.BHasClass("depleted") ? s.cSi : "");
-        });
-        tint("ring", bar, "borderColor", s.cRl && upFind(bar, function (q) { return q.BHasClass("reloading"); }, 6) ? s.cRl : "");
+        var s = cfg.vasu;
+        quickColours(s);
         if (s.cSi || s.cRl) $.Schedule(0.1, quick); else quick.on = false;
     }
 
     function top() { return R; }          // camera() below asks for it
     __VASU_CAMERA__
-    function apply() {
+    function apply(periodic) {
         if (!IN_HUD || !valid(HUD_P)) return;
         var s = normal(cfg.vasu);
-        timersApply();
         function mark(k, on) { if (HUD_P.BHasClass(k) !== !!on) HUD_P.SetHasClass(k, !!on); }
         function scale(k, cls) {
             if (last[k] === s[k]) return;
@@ -517,25 +635,25 @@ var vasu = (function () {
         mark("HudppRings", s.rings); mark("HudppMapUlt", s.mmult); mark("HudppCleanMM", s.mmClean);
         for (var n = 0; n < 4; n++) mark("HudppRB" + n, s.mmBar === n);
         mark("HudppXh", s.xh); mark("HudppXFlash", s.xFlash); mark("HudppXNoLines", !s.xLines); mark("HudppXGlow", s.xGlow);
-        xhLive(s); colours(s);
+        if (!periodic) { delete paintNodes.hits; xhLive(s); colours(s); }
     }
-    function reminders(sec) {
-        if (sec === null || sec < 0 || hideoutNow()) { prevTime = null; sent = {}; return; }
-        var prev = prevTime; prevTime = sec;
-        if (prev === null || sec < prev || sec - prev > 3) { if (sec < prev) sent = {}; return; }
-        if (!cfg.vasu.voice || sec === prev) return;
-        sounds.forEach(function (a) {
-            var t = a[0] - cfg.vasu.lead;
-            if (prev < t && sec >= t && cfg.vasu["v" + a[0]] && !sent[a[0]]) {
-                sent[a[0]] = true;
-                $.DispatchEvent("PlaySoundEffect", a[1] + "_Highest");
-            }
-        });
+    function reminders(due) {
+        // HUD++ gives each clip a two-second window, even after a missed tick.
+        for (var i = 0; i < sounds.length; i++) {
+            var a = sounds[i], at = a[0];
+            if (due < at || due >= at + 2 || sent[at] || !cfg.vasu["v" + at]) continue;
+            sent[at] = true;
+            var event = a[1] + "_Highest";
+            try {
+                if (typeof HUD_P.PlayPanelSound === "function") { HUD_P.PlayPanelSound(event); return; }
+            } catch (e) { /* Some HUD panel types expose only the dispatch path. */ }
+            $.DispatchEvent("PlaySoundEffect", event);
+            return;
+        }
     }
     __VASU_WIDGETS__
     function tick() {
         if (!IN_HUD || !valid(HUD_P)) return;
-        if (hasVoice) reminders(clockNow);
         st("VASU+ timers", timersTick);
         st("VASU+ widgets", vasuWidgets);      // on its own: a panel the game changed must not stop the crosshair and the colours
         xhLive(cfg.vasu); colours(cfg.vasu);

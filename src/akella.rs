@@ -262,7 +262,8 @@ mod tests {
                 let js=String::from_utf8_lossy(&f[SCOPE_FILES[2]]);
                 assert!(js.contains("SCOPE_ASPECT = 1.2500;") && js.contains("VasuFov"));
                 assert_eq!(js.contains("VasuZoom"), b(&sel,"customlock"));
-                assert_eq!(key.contains("|akella-zoom1"), b(&sel,"customlock"));
+                assert_eq!(key.contains("|akella-zoom2"), b(&sel,"customlock"));
+                assert_eq!(js.contains("isValid(st.control)"), b(&sel,"customlock"));
                 for p in SCOPE_FILES {f.remove(p);}
                 let mut classic=sel.clone();
                 classic.insert("vin".into(),"burden".into());

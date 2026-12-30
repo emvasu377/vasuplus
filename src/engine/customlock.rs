@@ -4,6 +4,16 @@ use super::*;
 
 #[path = "cl_move.rs"]
 mod cl_move;
+#[path = "cl_perf.rs"]
+mod cl_perf;
+#[path = "cl_light.rs"]
+mod cl_light;
+#[path = "cl_palette.rs"]
+mod cl_palette;
+#[path = "cl_items.rs"]
+mod cl_items;
+#[path = "cl_discovery.rs"]
+mod cl_discovery;
 #[path = "cl_lang.rs"]
 mod cl_lang;
 
@@ -115,6 +125,8 @@ fn patch(mut src:String, hud:&vpk::Files, opts:&Value) -> R<String> {
     let ru=opts["ru"]==true;
     src=cl_lang::build(&src,RUSSIAN,ru)?;
     cl_move::patch(&mut src)?;
+    cl_perf::patch(&mut src)?;
+    cl_discovery::patch(&mut src)?;
     let extra=PAGE.replace("__VASU_RU__",&opts["ru"].to_string())
         .replace("__VASU_VOICE__",&opts["voice"].to_string())
         .replace("__VASU_ZOOM__",&opts["zoom"].to_string())
@@ -135,9 +147,11 @@ fn patch(mut src:String, hud:&vpk::Files, opts:&Value) -> R<String> {
     edit(&mut src,r#"layer.style.zIndex = "1030";"#,r#"gameLogo(false); layer.style.zIndex = "1030";"#)?;
     colours(&mut src,ru)?;
     edit(&mut src,"var PAGES = {};",&format!("var PAGES = {{}};\n{extra}\n"))?;
-    edit(&mut src,"function applyAll(periodic) {",r#"function applyAll(periodic) { if (vasu) st("VASU+ settings",vasu.apply);"#)?;
-    edit(&mut src,"st(\"timers\", tickTimers);",r#"st("timers", tickTimers); st("VASU+ widgets", vasu.tick);"#)?;
+    edit(&mut src,"function applyAll(periodic) {",r#"function applyAll(periodic) { if (vasu) st("VASU+ settings",function () { vasu.apply(periodic); });"#)?;
     cl_lang::finish(&mut src)?;
+    cl_light::patch(&mut src)?;
+    cl_palette::patch(&mut src)?;
+    cl_items::patch(&mut src)?;
     Ok(src.replace("Esc › CustomLock","Esc › VASU+").replace("Open CustomLock","Open VASU+"))
 }
 
@@ -285,7 +299,7 @@ fn options(s:&Sel, zoom:Option<f64>) -> Value {
         "cT1":"","cT2":"","cB1":"","cB2":"","cLv":st(s,"col.colLv"),"cKs":"","cSi":"","cRl":"",
         "hitTint":false, "orbTint":st(s,"col.orb"), "flashTint":st(s,"col.flash"),
         "element_g_stats":"","element_g_damage":"","element_music":"",
-        "element_vasuNotice":"","element_itemcd":"","mmRound":false,"mmNotice":true
+        "element_itemcd":"","mmRunes":true,"mmRift":true,"mmBoss":true
     }) else {unreachable!()};
     out["defaults"].as_object_mut().unwrap().extend(own);
     out
@@ -299,6 +313,7 @@ pub(super) fn standalone(store:&mods::Store,e:&Value)->bool {
 
 pub(super) fn reserved(p:&str)->bool {
     matches!(p,CONTEXT | GUN | GUARDIAN | HP_STYLE |
+        cl_perf::HUD | cl_perf::RATE | cl_perf::STATS | cl_perf::STYLE |
         "panorama/layout/hud_minimap.vxml_c" | "panorama/layout/citadel_dashboard_footer_bar.vxml_c" |
         "panorama/layout/team_chat_status.vxml_c" | "panorama/layout/hud_modifiers_entry_center.vxml_c" |
         "panorama/layout/ability_hud_elements/element_progress_bar_text.vxml_c" |
@@ -325,6 +340,10 @@ pub(super) fn plan<'a>(eng:&'a Engine, sel:&'a Sel, prog:Prog<'a>, zoom:Option<f
     let opts=options(sel,zoom);
     let mut hasher=crc32fast::Hasher::new();
     for v in [PAGE,WINDOW,WIDGETS,TIMERS,RUSSIAN,include_str!("customlock.rs"),include_str!("cl_styles.rs"),include_str!("cl_move.rs"),
+        include_str!("cl_perf.rs"),include_str!("cl_discovery.rs"),include_str!("cl_light.rs"),
+        include_str!("cl_palette.rs"),include_str!("cl_palette.js"),include_str!("cl_upgrade.js"),
+        include_str!("cl_items.rs"),include_str!("cl_items.js"),
+        include_str!("cl_runtime.js"),include_str!("../layouts.rs"),
         include_str!("cl_lang.rs"),include_str!("cl_lang.js"),include_str!("../engine.rs"),include_str!("../souls.rs"),&opts.to_string()] {
         hasher.update(v.as_bytes());
     }
@@ -342,6 +361,7 @@ pub(super) fn plan<'a>(eng:&'a Engine, sel:&'a Sel, prog:Prog<'a>, zoom:Option<f
         let js=files.get(SCRIPT).ok_or("CustomLock: нет скрипта")?;
         let js=vres::edit_data(js,|src|patch(src,&hud,&opts))?;
         files.insert(SCRIPT.into(),js);
+        cl_perf::add(&mut files,&hud,&game)?;
         cl_styles::add(&mut files,&mut hud,sel,get(rank.clone(),CONTEXT)?,get(hit.clone(),GUN)?)?;
         if !st(sel,"col.orb").is_empty() {
             files.extend(crate::souls::pack(&game,rgb(st(sel,"col.orb")))?);
@@ -397,8 +417,8 @@ fn customlock_staged_build() {
         let after=new.get(&slot);
         // A weapon script can change even when switching HUD modes would keep that weapon.
         let installed=eng.state["owned"][slot.to_string()]["key"].as_str();
-        let update_scope=after.is_some_and(|s| s.0.contains("vin_akella/scope_") && Some(s.0.as_str())!=installed);
-        if before.map(|s|&s.0)==after.map(|s|&s.0) && slot!=1 && !update_scope {continue;}
+        let update_script=after.is_some_and(|s| (s.0.contains("vin_akella/scope_") || s.0.contains("|plus-idle") || s.0.contains("|builds-idle")) && Some(s.0.as_str())!=installed);
+        if before.map(|s|&s.0)==after.map(|s|&s.0) && slot!=1 && !update_script {continue;}
         let Some((key,build,label))=after else {changes.insert(slot.to_string(),Value::Null);continue};
         let dst=format!("{base}/pak{slot:02}_dir.vpk");
         println!("pak{slot} {label}");
@@ -420,11 +440,18 @@ fn customlock_staged_build() {
     for k in [SCRIPT,CONTEXT,GUN,GUARDIAN,"panorama/layout/hud_minimap.vxml_c","panorama/layout/citadel_dashboard_footer_bar.vxml_c"] {
         assert!(files.contains_key(k),"{k}");
     }
-    for k in ["panorama/layout/hud.vxml_c","panorama/scripts/hudpp_menu.vjs_c","panorama/layout/hud_escape_menu.vxml_c"] {
+    for k in [cl_perf::HUD,cl_perf::RATE,cl_perf::STYLE,cl_perf::STATS] {
+        assert!(reserved(k) && files.contains_key(k),"{k}");
+    }
+    for k in ["panorama/scripts/hudpp_hud.vjs_c","panorama/scripts/hudpp_menu.vjs_c","panorama/layout/hud_escape_menu.vxml_c"] {
         assert!(!files.contains_key(k),"{k}");
     }
     let mut reversed=sel.clone();
-    reversed.remove("customlock");
+    if let Some(old) = previous.get("customlock") {
+        reversed.insert("customlock".into(),old.clone());
+    } else {
+        reversed.remove("customlock");
+    }
     let restored=eng.plan(&reversed,&log);
     assert!(restored.iter().map(|(n,v)|(n,&v.0)).eq(old.iter().map(|(n,v)|(n,&v.0))));
     fs::write(format!("{base}/cl-plan.json"),serde_json::to_vec_pretty(&changes).unwrap()).unwrap();

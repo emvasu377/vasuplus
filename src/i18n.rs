@@ -433,6 +433,8 @@ const EXACT: &[(&str, &str)] = &[
     ("как в игре", "as in game"),
     ("Убрать снегопад", "Remove snowfall"),
     ("Оценка прироста FPS по данным сайта", "Estimated FPS gain, per the website"),
+    ("Оценка FPS · CompLock + замер HUD", "FPS estimate · CompLock + local HUD test"),
+    ("Оценка FPS · без учёта нового HUD", "FPS estimate · unified HUD excluded"),
     ("«Урезать освещение и постобработку» идёт поверх «Яркого освещения» и убирает его эффект, вместе они не работают. Тумблер «Урезать освещение и постобработку» выключен. Нажмите «Применить».", "«Lighting and post-processing cut» overrides «Bright lighting» and removes its effect, so they do not work together. «Lighting and post-processing cut» was switched off. Press «Apply»."),
     ("«Урезать освещение и постобработку» идёт поверх «Яркого освещения» и убирает его эффект, вместе они не работают. Тумблер «Яркое освещение» выключен. Нажмите «Применить».", "«Lighting and post-processing cut» overrides «Bright lighting» and removes its effect, so they do not work together. «Bright lighting» was switched off. Press «Apply»."),
     ("Убирает падающий снег. Снег на земле остаётся.", "Removes the falling snow. The snow on the ground stays."),

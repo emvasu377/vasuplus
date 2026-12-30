@@ -31,13 +31,8 @@ function vLangInit() {
     field(GROUP.actives, "label", "Активные предметы", "Active items");
     field(GROUP.actives, "desc", "Плитки активных предметов рядом со способностями", "The tiles of your active items, beside the abilities");
     columns(WIDGETS, ["name", "sec"]);
-    field(WID.vasuNotice, "name", "Оповещение таймера", "Timer alert");
-    field(WID.vasuNotice, "sec", "Оповещения", "Alerts");
-    columns(DEF.sched, ["name"]);
-    Object.keys(BUFFS).forEach(function (k) { field(BUFFS[k], "name"); });
-    field(SIDES, "ally");
     field(MUS_SAMPLE, "title"); field(MUS_SAMPLE, "artist");
-    [WARN_SOUNDS, RIM_PICKS, FADE_TARGETS, LINK_PARTS, THEMES, FONTS, KEY_GROUPS, OPEN_KEYS].forEach(function (rows) { columns(rows, [1]); });
+    [FADE_TARGETS, LINK_PARTS, THEMES, FONTS, KEY_GROUPS, OPEN_KEYS].forEach(function (rows) { columns(rows, [1]); });
     Object.keys(LINKS).forEach(function (id) { columns(LINKS[id], [0, 1, 2]); });
     columns(KEYBINDS, ["name", "desc"]);
     columns(PLAY_MODES.concat(QUEUE_MODES, [TAG_MODE]), ["ft", "fd"]);
@@ -48,10 +43,6 @@ function vLangSync() {
     if (vLangPairs) return;
     var i = vRu() ? 2 : 3;
     vLangFields.forEach(function (x) { x[0][x[1]] = x[i]; });
-    cfg.sched.forEach(function (e) {
-        var d = e.src !== "you" && presetOf(e.id);
-        if (d) e.name = d.name;
-    });
     srch.idx = null;
 }
 function vLangLoaded() {

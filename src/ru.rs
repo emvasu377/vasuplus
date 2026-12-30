@@ -138,15 +138,17 @@ fn has_russian(files: &vpk::Files) -> bool {
     })
 }
 
-const JS: &str = r##"
+const JS_LANG: &str = r##"
 function VasuLang(root) {
   while (root.GetParent()) root = root.GetParent();
   return root.GetAttributeString("vasuLang", "ru");
 }
-function VasuTR(t) {
+"##;
+const JS_TR: &str = r##"function VasuTR(t) {
   var D = VasuDict;
   if (!t || VasuLang($.GetContextPanel()) !== "ru") return t;
-  if (Object.prototype.hasOwnProperty.call(D.full, t)) return D.full[t];
+"##;
+const JS_DICT: &str = r##"  if (Object.prototype.hasOwnProperty.call(D.full, t)) return D.full[t];
   var out = t;
   D.parts.forEach(function (p) { if (out.indexOf(p[0]) >= 0) out = out.split(p[0]).join(p[1]); });
   return out;
@@ -157,7 +159,8 @@ function VasuTR(t) {
   if (ctx.Data().vasuWalk) return;
   ctx.Data().vasuWalk = true;
   var menu = /popup|settings|build|escape/i.test(ctx.paneltype + " " + ctx.id) || ctx.BHasClass("PopupSettings");
-  function walk(p, hit) {
+"##;
+const JS_LABELS: &str = r##"  function walk(p, hit) {
     if (p.paneltype === "Label" && p !== label) {
       var d = p.Data(), t = p.text;
       if (VasuLang(ctx) !== "ru") {
@@ -169,7 +172,8 @@ function VasuTR(t) {
         if (r !== t) { d.vasuEn = t; d.vasuRu = r; p.text = r; hit.n++; }
       }
     }
-    // подсказка из разметки: подменяем обработчик наведения, уход курсора остаётся как был
+"##;
+const JS_CONTROLS: &str = r##"    // подсказка из разметки: подменяем обработчик наведения, уход курсора остаётся как был
     var tip = p.id && Object.prototype.hasOwnProperty.call(VasuDict.tips, p.id) && VasuDict.tips[p.id];
     if (tip && !p.Data().vasuTip) {
       p.Data().vasuTip = true;
@@ -201,7 +205,8 @@ function VasuTR(t) {
       }
       label = button.GetChild(0);
     }
-    label.text = VasuLang(ctx) === "ru" ? "RU / en" : "ru / EN";
+"##;
+const JS_TICK: &str = r##"    label.text = VasuLang(ctx) === "ru" ? "RU / en" : "ru / EN";
   }
   function tick(once) {
     if (!ctx.IsValid()) return;
@@ -214,6 +219,111 @@ function VasuTR(t) {
   $.Schedule(0.1, tick);
 })();
 "##;
+
+const BUILD_GEM: &str = "panorama/scripts/build_gem/build_gem.vjs_c";
+
+// У Better Builds один таймер на окно. На штатных вкладках тоже нужны метки
+// авторов и избранное. Читаем реальные поля и при том же числе строк:
+// игра подставляет другие сборки в уже существующие панели.
+const BB_SCAN: &str = r##"var ticks = 0, vasuDirty = true, vasuCount = -1, vasuTab, vasuReg;
+    var vasuData = $.GetContextPanel().Data();
+    function vasuHidden() {
+        if (popup.BHasClass("Hidden") || popup.visible === false) return true;
+        for (var p = popup.GetParent(); p; p = p.GetParent()) {
+            if (p.visible === false) return true;
+        }
+        return popup.actuallayoutwidth === 0 || popup.actuallayoutheight === 0;
+    }
+    function vasuScanDue() {
+        if (selector.BHasClass("BuildsLoading")) { ticks = 0; vasuCount = -1; return false; }
+        var count = nativeList.GetChildCount(), tab = active ? 0 : selector.BHasClass("ShowMyBuilds") ? 1 : 2;
+        if (count !== vasuCount || tab !== vasuTab || reg.state !== vasuReg) {
+            vasuCount = count; vasuTab = tab; vasuReg = reg.state;
+            ticks = 0; vasuDirty = true;
+        }
+        if (ticks > 0) { ticks--; return false; }
+        // Оставляем исходную частоту до определения героя и при поиске.
+        var detecting = !hero && reg.state === "ready" && heroTried < HERO_ATTEMPTS;
+        ticks = SCAN_EVERY_TICKS * (detecting || searching ? 1 : 3) - 1;
+        return true;
+    }"##;
+
+const BB_IDLE: &str = r##"if (!valid(popup) || !valid(host) || !valid(gemTab)) { alive = false; return; }
+        try {
+            if (vasuHidden()) {
+                ticks = 0; vasuDirty = true;
+                $.Schedule(0.5, tick);
+                return;
+            }"##;
+
+const BB_STEP: &str = r##"$.Schedule(TICK_SECONDS, tick);
+        try {
+            if (vasuData.vasuBuildWalk) vasuData.vasuBuildWalk(vasuDirty);
+            vasuDirty = false;
+        } catch (e) { log("translation: " + e); }"##;
+
+// Подсказки по-прежнему читают язык при наведении. При обходе он уже известен.
+const BB_TR: &str = r##"function VasuTR(t, lookupOnly) {
+  var D = VasuDict;
+  if (!t || (!lookupOnly && VasuLang($.GetContextPanel()) !== "ru")) return t;
+"##;
+const BB_LABELS: &str = r##"  var ru, remaining = 0;
+  function walk(p, hit) {
+    if (p.paneltype === "Label" && p !== label) {
+      var d = p.Data(), t = p.text;
+      if (d.vasuText !== t || d.vasuRussian !== ru) {
+        // Восстанавливать английский можно лишь пока виден наш перевод.
+        var en = d.vasuRu !== undefined && t === d.vasuRu ? d.vasuEn : t;
+        var translated = VasuTR(en, true);
+        var next = ru ? translated : en;
+        d.vasuEn = en;
+        d.vasuRu = translated !== en ? translated : undefined;
+        if (next !== t) p.text = next;
+        d.vasuText = next;
+        d.vasuRussian = ru;
+        hit.changed = true;
+      }
+      if (d.vasuRu !== undefined) hit.n++;
+    }
+"##;
+const BB_TICK: &str = r##"    var text = ru ? "RU / en" : "ru / EN";
+    if (label.text !== text) label.text = text;
+  }
+  function tick(force) {
+    if (!force && remaining-- > 0) return;
+    ru = VasuLang(ctx) === "ru";
+    var hit = { n: 0, changed: false };
+    walk(ctx, hit);
+    if (menu && (hit.n || button)) show();
+    // В тиках Better Builds (0,2 с). Наличие перевода не означает изменение.
+    delay = force || hit.changed ? 2 : Math.min(delay * 2, 8);
+    remaining = delay - 1;
+  }
+  ctx.Data().vasuBuildWalk = tick;
+})();
+"##;
+
+fn translated_script(path: &str, src: &str, dict: &str) -> String {
+    // Меняем только известную версию цикла. При несовпадении оставляем
+    // исходный скрипт с автономным переводчиком, без частичного патча.
+    let patches = [
+        ("var ticks = 0;", BB_SCAN),
+        ("function render() {", "function render() {\n        vasuDirty = true;"),
+        ("if (!valid(popup) || !valid(host) || !valid(gemTab)) { alive = false; return; }\n        try {", BB_IDLE),
+        (r#"ticks++ % SCAN_EVERY_TICKS === 0 && !selector.BHasClass("BuildsLoading")"#, "vasuScanDue()"),
+        ("$.Schedule(TICK_SECONDS, tick);", BB_STEP),
+    ];
+    if path == BUILD_GEM {
+        let mut gem = src.replace("\r\n", "\n");
+        if patches.iter().all(|(from, _)| gem.matches(*from).count() == 1) {
+            for (from, to) in patches {
+                gem = gem.replacen(from, to, 1);
+            }
+            return [gem.as_str(), ";", dict, JS_LANG, BB_TR, JS_DICT, BB_LABELS, JS_CONTROLS, BB_TICK].concat();
+        }
+    }
+    [src, ";", dict, JS_LANG, JS_TR, JS_DICT, JS_LABELS, JS_CONTROLS, JS_TICK].concat()
+}
 
 /// Добавляет перевод в файлы мода. Моды без скриптов, со своим русским и те, чьих строк нет в словаре, не меняются.
 pub fn translate(files: &mut vpk::Files) -> Result<(), String> {
@@ -236,7 +346,7 @@ pub fn translate(files: &mut vpk::Files) -> Result<(), String> {
     let tips = tips(&layouts, &full);
     let dict = format!("\nvar VasuDict = {};\n", serde_json::json!({"full": full, "parts": parts, "tips": tips}));
     for k in ui {
-        let d = vres::edit_data(&files[&k], |s| Ok(format!("{};{dict}{JS}", TIP.replace_all(&s, "${1}VasuTR(${2}))"))))?;
+        let d = vres::edit_data(&files[&k], |s| Ok(translated_script(&k, &TIP.replace_all(&s, "${1}VasuTR(${2}))"), &dict)))?;
         files.insert(k, d);
     }
     Ok(())
@@ -245,6 +355,27 @@ pub fn translate(files: &mut vpk::Files) -> Result<(), String> {
 #[cfg(test)]
 mod t {
     use super::*;
+    #[test]
+    fn build_gem_only_and_all_or_nothing() {
+        let src = r#"var ticks = 0;
+    function render() {}
+    function tick() {
+        if (!valid(popup) || !valid(host) || !valid(gemTab)) { alive = false; return; }
+        try {
+            if (ticks++ % SCAN_EVERY_TICKS === 0 && !selector.BHasClass("BuildsLoading")) {}
+        } catch (e) {}
+        $.Schedule(TICK_SECONDS, tick);
+    }"#;
+        let original = translated_script("panorama/scripts/other.vjs_c", src, "");
+        assert!(original.starts_with(src) && original.contains("$.Schedule(0.1, tick)"));
+        let gem = translated_script(BUILD_GEM, &src.replace('\n', "\r\n"), "");
+        assert!(gem.contains("if (vasuHidden())") && gem.contains("vasuBuildWalk = tick"));
+        assert!(!gem.contains("$.Schedule(0.1, tick)"));
+        for changed in [src.replace("function render()", "function draw()"), src.repeat(2)] {
+            assert_eq!(translated_script(BUILD_GEM, &changed, ""), translated_script("other", &changed, ""));
+        }
+    }
+
     #[test]
     fn text_and_lz4() {
         assert!(looks_like_text("Shadow depth bias") && looks_like_text("High"));

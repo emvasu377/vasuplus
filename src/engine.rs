@@ -13,6 +13,7 @@ pub type R<T> = Result<T, String>;
 
 mod cl_styles;
 mod customlock;
+mod cl_plus;
 mod cl_effects;
 
 pub const SITE: &str = "https://deadlockconfig.com";
@@ -699,9 +700,8 @@ fn hidden(cmd: &mut std::process::Command) -> &mut std::process::Command {
 }
 
 pub fn game_running() -> bool {
-    let Ok(o) = hidden(std::process::Command::new("tasklist").args(["/NH", "/FO", "CSV"])).output() else { return false };
-    let t = String::from_utf8_lossy(&o.stdout).to_lowercase();
-    t.contains("\"deadlock.exe\"") || t.contains("\"project8.exe\"")
+    // Never apply files if Windows could not confirm that the game is closed.
+    !matches!(win::game_pid(), Ok(None))
 }
 
 fn reg(key: &str, val: &str) -> Option<String> {
@@ -1372,7 +1372,7 @@ impl Engine {
                 if !(skin == "std" && zoom.is_none() && scope == "std" && fire == "std" && !b(sel, "vin.reload") && !ult && !aim) {
                     let nr: Vec<&str> = names.iter().map(String::as_str).collect();
                     let zs = zoom.map(|z| format!("{z}")).unwrap_or("None".into());
-                    let key = format!("lib|{}|{skin}|{zs}|live|{aim}|{ult}{}", self.libsig(&nr), akella_key("sounds/"));
+                    let key = format!("lib|{}|{skin}|{zs}|live2|{aim}|{ult}{}", self.libsig(&nr), akella_key("sounds/"));
                     let reserved = akella.clone();
                     let label = format!("Виндикта: Burden{}", if skin == "std" { " (стандартный скин)" } else { " + Makiatto" });
                     let lib = lib.clone();
@@ -1419,12 +1419,16 @@ impl Engine {
             let key = if ru { format!("{key}|ru5") } else { key };
             let own = cl || hudfile.is_some();
             let mut key = format!("{key}|sp2-{own}"); // чтобы «Применить» переписал уже стоящие паки
+            let paths = self.store().kept(&e);
+            let plus = paths.contains("panorama/scripts/dp_match.vjs_c") || paths.contains("panorama/scripts/dp_profile.vjs_c");
+            if plus { key.push_str("|plus-idle1"); }
+            if ru && paths.contains("panorama/scripts/build_gem/build_gem.vjs_c") { key.push_str("|builds-idle1"); }
             if merge { key.push_str("|cl-merged-1"); }
             let scope = crate::akella::scope(&e);
             let live_scope = cl && akella_scope && scope.is_some();
             if let Some(id)=scope {
                 key.push_str(&format!("|{}", self.libsig(&[&format!("vin_akella/{id}.vpk")])));
-                if live_scope { key.push_str("|akella-zoom1"); }
+                if live_scope { key.push_str("|akella-zoom2"); }
             }
             // Hit Flash собирается из файла данных игры: после её обновления или смены цвета пересобирается
             let flash = (name == HIT_FLASH).then(|| {
@@ -1450,7 +1454,8 @@ impl Engine {
                 if ru {
                     crate::ru::translate(&mut files)?;
                 }
-                if ru || patched || merge || live_scope {
+                let plus_changed = plus && cl_plus::patch(&mut files)?;
+                if ru || patched || merge || live_scope || plus_changed {
                     vpk::write(dst, &files)?;
                 }
                 Ok(())
@@ -2303,9 +2308,33 @@ fn camera_tab(files: &mut vpk::Files, fov: f64, zoom: f64, vin: bool) -> R<()> {
     Ok(())
 }
 
+// The scope script runs every 40 ms even outside the ult. Cache panel
+// handles per HUD, never the live zoom, scope visibility or FOV.
+fn cache_scope_panels(src: String) -> R<String> {
+    [
+        (r#"function checkScoped(hud) {"#, r#"function checkScoped(hud, st) {"#),
+        (r#"const aliveHud = hud.FindChildTraverse("gameplay_hud_alive");"#, r#"if (!isValid(st.aliveHud)) {
+            st.aliveHud = hud.FindChildTraverse("gameplay_hud_alive");
+            st.effect = null;
+        }
+        const aliveHud = st.aliveHud;"#),
+        (r#"const se = hud.FindChildTraverse("scope_screen_effect");"#, r#"if (!isValid(st.effect)) {
+            st.effect = hud.FindChildTraverse("scope_screen_effect");
+            st.inner = null;
+        }
+        const se = st.effect;"#),
+        (r#"const innerScope = se.FindChildTraverse("scope");"#, r#"if (!isValid(st.inner)) st.inner = se.FindChildTraverse("scope");
+        const innerScope = st.inner;"#),
+        (r#"const ownCtrl = ensureOwnSlider(hud);"#, r#"if (!isValid(st.control)) st.control = ensureOwnSlider(hud);
+                const ownCtrl = st.control;"#),
+        (r#"const scoped = checkScoped(hud);"#, r#"const scoped = checkScoped(hud, st);"#),
+    ].iter().try_fold(src, |s, (from, to)| swap(s, from, to))
+}
+
 // В прицелах AKella уже есть восстановление VasuFov, но удалено чтение зума.
 fn akella_zoom_patch(data: &[u8]) -> R<Vec<u8>> {
     vres::edit_data(data, |src| {
+        let src = cache_scope_panels(src)?;
         let src = swap(src, r#"const f = t.GetAttributeString("VasuFov", "");"#, r#"
                 const z = Number(t.GetAttributeString("VasuZoom", ""));
                 SCOPE_ASPECT = z > 0 ? z : Number(PRESET_LABEL);
@@ -2326,6 +2355,7 @@ fn akella_zoom_patch(data: &[u8]) -> R<Vec<u8>> {
 /// Кратность прицела: SCOPE_ASPECT в скрипте. None: стандарт игры (порог выше любого значения).
 fn zoom_patch(data: &[u8], zoom: Option<f64>) -> R<Vec<u8>> {
     vres::edit_data(data, |src| {
+        let src = cache_scope_panels(src)?;
         let v = zoom.unwrap_or(3.5);
         let a = Regex::new(r"const SCOPE_ASPECT = [0-9.]+;").unwrap();
         let l = Regex::new(r#"const PRESET_LABEL = "[^"]*";"#).unwrap();
